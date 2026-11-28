@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>Diskey</string>
+    <key>CFBundleIdentifier</key>
+    <string>app.diskey.mac</string>
+    <key>CFBundleName</key>
+    <string>Diskey</string>
+    <key>CFBundleDisplayName</key>
+    <string>Diskey</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Diskey reads files in the folder you choose to calculate sizes.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Diskey reads files in the folder you choose to calculate sizes.</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Diskey reads files in the folder you choose to calculate sizes.</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
