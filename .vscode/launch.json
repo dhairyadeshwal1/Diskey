@@ -1,0 +1,24 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:Diskey}",
+            "name": "Debug Diskey",
+            "target": "Diskey",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug Diskey"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:Diskey}",
+            "name": "Release Diskey",
+            "target": "Diskey",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release Diskey"
+        }
+    ]
+}
