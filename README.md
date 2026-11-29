@@ -31,11 +31,15 @@ Choose **Find Cleanup Candidates** on the welcome screen for a quick scan of rec
 
 Click **Scan System Data** to check caches, logs, app support, and developer folders in your Library and the shared Library, plus containers in your Library. This covers common contributors to the System Data category. The total in macOS Storage Settings can differ.
 
-Review the size and consequences for Xcode DerivedData, Chrome and Brave profile web caches, Homebrew downloads, npm’s package cache, and pip’s HTTP and wheel caches. The **Show only items available for cleanup** checkbox starts checked. Clear it to inspect other measured storage. Choose **Delete All** to review every cleanup folder in the filtered list, or tick individual folders and choose **Review Selected**. Check the paths and sizes, then confirm **Move to Trash**. Diskey checks each selection again and reports any failures. To recover disk space, empty Trash yourself after checking its contents.
+Review the size and consequences for Xcode DerivedData, Chrome and Brave profile web caches, Homebrew downloads, npm’s package cache, and pip’s HTTP and wheel caches. The **Show only items available for cleanup** checkbox starts checked. Clear it to inspect other measured storage. Choose **Delete All** to review every cleanup folder in the filtered list, or tick individual folders and choose **Review Selected**. Check the paths and sizes, then confirm **Move to Trash**. Diskey checks each selection again and reports any failures.
 
 To explore another folder, click **Choose Folder to Scan** and select **Downloads** in the folder picker. Select a result to see its explanation and full path. Use the arrow on a folder row to open it, **Back** to return, and **Show in Finder** to reveal the selection. With the list focused, use the arrow keys to select a row and Return to open a selected folder.
 
 Diskey adds up file lengths. An incomplete total includes only the data Diskey could measure. Symbolic links are skipped. Compression, clones, and other shared storage can make the amount you could recover differ from the displayed size.
+
+## Permanently delete items from Trash
+
+Open **Review Trash** from the welcome screen or cleanup results. Find the item in your home Trash, choose **Delete Permanently…**, then check the path and confirm. This action can’t be undone. If macOS blocks access to Trash, you can open it in Finder and choose **Delete Immediately** on the item.
 
 ## Run scanner tests
 

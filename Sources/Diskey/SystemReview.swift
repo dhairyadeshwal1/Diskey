@@ -4,6 +4,7 @@ import SwiftUI
 
 struct SystemReview: View {
     var onlyCleanup = false
+    let openTrash: () -> Void
     let close: () -> Void
     @State private var report: SystemReport?
     @State private var selected = Set<URL>()
@@ -24,6 +25,7 @@ struct SystemReview: View {
                 if report != nil {
                     Button("Scan Again") { restart() }
                 }
+                Button("Review Trash", action: openTrash)
                 Button(report == nil ? "Cancel" : "Back", action: close)
             }
             if let report {
@@ -107,7 +109,7 @@ struct SystemReview: View {
             Button("Move to Trash", role: .destructive) { moveReviewed(pendingItems) }
         } message: {
             let paths = pendingItems.map { "\($0.id.path) · \(size($0.item.bytes))" }
-            Text((paths + ["You can restore the folders from Trash. Space becomes available after you empty it."]).joined(separator: "\n\n"))
+            Text((paths + ["To free up space, permanently delete these folders from Review Trash."]).joined(separator: "\n\n"))
         }
     }
 

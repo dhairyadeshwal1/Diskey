@@ -4,6 +4,8 @@ import SwiftUI
 
 struct MacReview: View {
     let initialCommand: String
+    let openCleanup: () -> Void
+    let openTrash: () -> Void
     let close: () -> Void
     @State private var text = ""
     @State private var command = MacCommand.overview
@@ -17,21 +19,11 @@ struct MacReview: View {
     @State private var limit = 100
     @State private var searching = false
     @State private var limitsOpen = false
-    @State private var pending: [Target] = []
+    @State private var pending: DiskMatch?
     @State private var confirming = false
     @State private var busy = false
-    @State private var activity: [String] = []
+    @State private var activity: String?
     @State private var scanError: String?
-
-    private enum Target {
-        case item(DiskMatch), cleanup(CleanupCandidate)
-        var url: URL {
-            switch self {
-            case .item(let match): return match.url
-            case .cleanup(let candidate): return candidate.id
-            }
-        }
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -41,19 +33,17 @@ struct MacReview: View {
                 if index != nil || scanError != nil {
                     Button("Scan Again") { rescan() }
                 }
+                Button("Review Trash", action: openTrash)
                 Button(index == nil && scanError == nil ? "Cancel" : "Back", action: close)
             }
             HStack {
                 TextField("Type delete YouTube, a filename, or clean up my mac", text: $text)
                     .onSubmit { submit() }
                 Button("Search") { submit() }
-                Button("Review Cleanup") {
-                    text = "clean up my mac"
-                    submit()
-                }
+                Button("Review Cleanup", action: openCleanup)
             }
-            if !activity.isEmpty {
-                Text(activity.joined(separator: "\n")).textSelection(.enabled)
+            if let activity {
+                Text(activity).textSelection(.enabled)
             }
             if let index {
                 HStack {
@@ -61,59 +51,35 @@ struct MacReview: View {
                     Spacer()
                     Button("Scan limits (\(index.limits.count))") { limitsOpen = true }
                 }.foregroundStyle(.secondary)
-                HStack {
-                    Text("\(index.cleanup.candidates.count) cleanup folders · \(index.cleanup.cleanupBytes.formatted()) bytes")
-                    Spacer()
-                    Button("Delete All…") {
-                        text = "clean up my mac"
-                        submit()
-                        review(index.cleanup.candidates.map(Target.cleanup))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(index.cleanup.candidates.isEmpty)
-                }
                 Text("Sizes add up file lengths. Shared or compressed data can occupy less space on disk.")
                     .font(.caption).foregroundStyle(.secondary)
-                if command == .cleanup {
-                    Text("Review cleanup folders").font(.headline)
-                    if index.cleanup.candidates.isEmpty { Text("No recognized cleanup candidates found.") }
-                    List(index.cleanup.candidates) { candidate in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text("\(candidate.item.name) · \(size(candidate.item.bytes))").bold()
-                                Text(candidate.explanation)
-                                Text(candidate.id.path).font(.caption)
+                Text(command == .overview ? "Storage by top-level item" : "Which item did you mean?")
+                    .font(.headline)
+                if searching { ProgressView("Searching scanned names…") }
+                else if case .search("") = command { Text("Enter a file, folder, or app name after the command.") }
+                else if matches.isEmpty { Text("No matching names in the accessible scan results.") }
+                List(matches) { match in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(match.url.lastPathComponent).bold()
+                            Text(match.url.path).font(.caption).textSelection(.enabled)
+                        }
+                        Spacer()
+                        Text(size(match.bytes) + (match.incomplete ? " · Incomplete" : ""))
+                            .help("\(match.bytes.formatted()) measured bytes")
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([match.url]) }
+                        if match.canTrash {
+                            Button("Review…") {
+                                pending = match
+                                confirming = true
                             }
-                            Spacer()
-                            Button("Review…") { review([.cleanup(candidate)]) }
-                        }
+                        } else { Text("View only").foregroundStyle(.secondary) }
                     }
-                } else {
-                    Text(command == .overview ? "Storage by top-level item" : "Which item did you mean?")
-                        .font(.headline)
-                    if searching { ProgressView("Searching scanned names…") }
-                    else if case .search("") = command { Text("Enter a file, folder, or app name after the command.") }
-                    else if matches.isEmpty { Text("No matching names in the accessible scan results.") }
-                    List(matches) { match in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(match.url.lastPathComponent).bold()
-                                Text(match.url.path).font(.caption).textSelection(.enabled)
-                            }
-                            Spacer()
-                            Text(size(match.bytes) + (match.incomplete ? " · Incomplete" : ""))
-                                .help("\(match.bytes.formatted()) measured bytes")
-                            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([match.url]) }
-                            if match.canTrash {
-                                Button("Review…") { review([.item(match)]) }
-                            } else { Text("View only").foregroundStyle(.secondary) }
-                        }
-                    }
-                    if matches.count < total {
-                        Button("Show more (\(matches.count) of \(total))") {
-                            limit += 100
-                            searchID = UUID()
-                        }
+                }
+                if matches.count < total {
+                    Button("Show more (\(matches.count) of \(total))") {
+                        limit += 100
+                        searchID = UUID()
                     }
                 }
             } else if let scanError {
@@ -139,16 +105,11 @@ struct MacReview: View {
                 Button("Done") { limitsOpen = false }
             }.padding().frame(width: 540, height: 360)
         }
-        .alert("Move \(pending.count) item(s) to Trash?", isPresented: $confirming) {
-            Button("Cancel", role: .cancel) { pending = [] }
-            Button("Move to Trash", role: .destructive) { move(pending) }
-        } message: {
-            Text((pending.map { target in
-                switch target {
-                case .cleanup(let candidate): return "\(candidate.id.path) · \(candidate.item.bytes.formatted()) bytes\n\(candidate.explanation)"
-                case .item(let match): return "\(match.url.path) · \(match.bytes.formatted()) bytes"
-                }
-            } + ["Space becomes available after you empty Trash."]).joined(separator: "\n\n"))
+        .alert("Move this item to Trash?", isPresented: $confirming, presenting: pending) { match in
+            Button("Cancel", role: .cancel) { pending = nil }
+            Button("Move to Trash", role: .destructive) { move(match) }
+        } message: { match in
+            Text("\(match.url.path) · \(match.bytes.formatted()) bytes\n\nYou can permanently delete this item from Review Trash.")
         }
     }
 
@@ -157,7 +118,12 @@ struct MacReview: View {
     }
 
     private func submit() {
-        command = MacCommand(text)
+        let submitted = MacCommand(text)
+        if submitted == .cleanup {
+            openCleanup()
+            return
+        }
+        command = submitted
         limit = 100
         matches = []
         total = 0
@@ -215,36 +181,24 @@ struct MacReview: View {
         } onCancel: { worker.cancel() }
     }
 
-    private func review(_ targets: [Target]) {
-        pending = targets
-        confirming = !targets.isEmpty
-    }
-
-    @MainActor private func move(_ targets: [Target]) {
+    @MainActor private func move(_ match: DiskMatch) {
         guard let index else { return }
+        pending = nil
+        let url = match.url
+        if NSWorkspace.shared.runningApplications.contains(where: { $0.bundleURL?.path == url.path }) {
+            activity = "Skipped \(url.path). Quit the app first."
+            return
+        }
         busy = true
-        activity = []
+        activity = "Checking \(url.path) before moving it to Trash…"
         Task {
-            for target in targets {
-                let url = target.url
-                activity.append("Checking \(url.path) before moving it to Trash…")
-                if NSWorkspace.shared.runningApplications.contains(where: { $0.bundleURL?.path == url.path }) {
-                    activity[activity.count - 1] = "Skipped \(url.path). Quit the app first."
-                    continue
-                }
-                let message = await Task.detached(priority: .userInitiated) {
-                    do {
-                        switch target {
-                        case .item(let match): try index.trash(match)
-                        case .cleanup(let candidate): try SystemScan().moveToTrash(candidate)
-                        }
-                        return "Moved to Trash: \(url.path)"
-                    } catch { return "Skipped \(url.path). \(error.localizedDescription)" }
-                }.value
-                activity[activity.count - 1] = message
-            }
+            activity = await Task.detached(priority: .userInitiated) {
+                do {
+                    try index.trash(match)
+                    return "Moved to Trash: \(url.path)"
+                } catch { return "Skipped \(url.path). \(error.localizedDescription)" }
+            }.value
             busy = false
-            pending = []
             rescan()
         }
     }
