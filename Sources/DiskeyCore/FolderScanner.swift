@@ -23,6 +23,7 @@ public struct FolderScanner {
 
     public func scan(
         _ folder: URL,
+        retainingLevels: Int = .max,
         onProgress: (Int) -> Void = { _ in }
     ) throws -> ScanItem {
         try Task.checkCancellation()
@@ -36,7 +37,7 @@ public struct FolderScanner {
             .resolvingSymlinksInPath()
             .appendingPathComponent(folder.lastPathComponent, isDirectory: false)
 
-        let result = try visit(root) {
+        let result = try visit(root, levels: retainingLevels) {
             count += 1
             if lastUpdate.duration(to: clock.now) >= .milliseconds(100) {
                 onProgress(count)
@@ -48,7 +49,7 @@ public struct FolderScanner {
         return result
     }
 
-    private func visit(_ url: URL, didVisit: () -> Void) throws -> ScanItem {
+    private func visit(_ url: URL, levels: Int, didVisit: () -> Void) throws -> ScanItem {
         try Task.checkCancellation()
         didVisit()
 
@@ -74,8 +75,8 @@ public struct FolderScanner {
                 var bytes: Int64 = 0
                 var isIncomplete = false
                 for entry in entries {
-                    let child = try visit(entry, didVisit: didVisit)
-                    children.append(child)
+                    let child = try visit(entry, levels: max(0, levels - 1), didVisit: didVisit)
+                    if levels > 0 { children.append(child) }
                     let (sum, overflow) = bytes.addingReportingOverflow(child.bytes)
                     bytes = overflow ? .max : sum
                     isIncomplete = isIncomplete || child.isIncomplete || overflow

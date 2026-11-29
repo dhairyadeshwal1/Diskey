@@ -2,11 +2,19 @@ import DiskeyCore
 import SwiftUI
 
 struct ScanView: View {
+    @State private var systemScan = false
+    @State private var quickCleanup = false
+    @State private var commandText = ""
+    @State private var macCommand: String?
     @StateObject private var model = ScanModel()
 
     var body: some View {
         Group {
-            if let name = model.scanningName {
+            if let macCommand {
+                MacReview(initialCommand: macCommand) { self.macCommand = nil }
+            } else if systemScan {
+                SystemReview(onlyCleanup: quickCleanup) { systemScan = false; quickCleanup = false }
+            } else if let name = model.scanningName {
                 VStack(spacing: 12) {
                     Text("Scanning \(name)").font(.title2)
                     ProgressView().controlSize(.large).accessibilityLabel("Scanning in progress")
@@ -24,15 +32,35 @@ struct ScanView: View {
                     if model.wasCanceled {
                         Text("Scan canceled.").foregroundStyle(.secondary)
                     }
-                    chooseButton
+                    Button("Scan My Mac") { macCommand = "" }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
                         .keyboardShortcut(.defaultAction)
+                    Text("Search files, folders, and apps, then review what to move to Trash.")
+                    Button("Find Cleanup Candidates") {
+                        quickCleanup = true
+                        systemScan = true
+                    }
+                    Button("Scan System Data") { systemScan = true }
+                    chooseButton.padding(.top, 12)
                     Text("Start with Downloads if you’re unsure")
                     Text("Scanning won’t change your files")
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .safeAreaInset(edge: .top) {
+            if macCommand == nil && !systemScan && model.scanningName == nil {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Type a command, e.g. delete YouTube or clean up my mac", text: $commandText)
+                        .onSubmit { if !commandText.isEmpty { macCommand = commandText } }
+                    Button("Search My Mac") { macCommand = commandText }
+                        .disabled(commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 8)
             }
         }
         .onDisappear {
@@ -56,6 +84,7 @@ struct ScanView: View {
                 Button("Show in Finder", action: model.showInFinder)
                     .keyboardShortcut("r", modifiers: .command)
                 Spacer()
+                Button("Scan System Data") { systemScan = true }
                 chooseButton
             }
             .padding()
