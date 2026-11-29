@@ -17,21 +17,22 @@ If you copied the project elsewhere, change to that folder before running `sh ./
 
 ## Search your Mac
 
-Choose **Scan My Mac**, or enter a command on the welcome screen. Diskey reads names and file sizes on the startup disk in the background. The progress screen shows the current path and item count. **Cancel** ends the scan. The index stays in memory while the scan screen is open.
+Choose **Scan My Mac** or enter a file search on the welcome screen. Diskey reads names and file sizes on the startup disk in the background. The progress screen shows the current path and item count. **Cancel** ends the scan. The index stays in memory while the scan screen is open.
 
 - Type `delete YouTube` or `find YouTube` to search filenames, folder names and installed app names. Compare the paths and sizes, choose **Review…**, then confirm the specific item. Personal files and eligible installed apps can be moved to Trash. System locations, hidden data, and the user Library are available for inspection. Recognized Library caches have a dedicated cleanup review.
-- Type `clean up my mac` to see recognized cleanup folders from this scan, with sizes and explanations. Review one folder or use **Delete All…** to confirm the list.
 - Open **Scan limits** to see unreadable and skipped locations. Symbolic links, other mounted volumes and alternate system mounts are excluded from totals. Disk-wide totals may differ from macOS Storage Settings.
 
 Diskey performs these actions directly on the Mac. The review shows the paths it will move, and the result reports success or failure for each one. After a move, Diskey scans again to refresh the results.
 
 ## Other scans
 
-Choose **Find Cleanup Candidates** on the welcome screen for a quick scan of recognized cleanup folders. The results show the exact combined file length in bytes. **Delete All…** reviews every eligible folder, and **Move to Trash** confirms the move. The same **Delete All…** action is visible on the whole-Mac results, including the overview and file search.
+Type `clean up my mac`, choose **Find Cleanup Candidates** on the welcome screen, or choose **Review Cleanup** from whole-Mac search. Diskey goes directly to recognized cleanup paths and measures the contents of matching folders. **Delete All…** reviews every eligible folder. Choose **Move to Trash** or **Delete Permanently…** and confirm the irreversible action. Diskey checks the same cleanup locations again to refresh the results.
 
-Click **Scan System Data** to check caches, logs, app support, and developer folders in your Library and the shared Library, plus containers in your Library. This covers common contributors to the System Data category. The total in macOS Storage Settings can differ.
+Click **Scan System Data** to see cleanup candidates alongside measured storage for Simulator, app updaters, Spotify, and other known locations. Select **Scan other Library storage** to also check general caches, logs, app support, developer folders, and containers. The total in macOS Storage Settings can differ.
 
-Review the size and consequences for Xcode DerivedData, Chrome and Brave profile web caches, Homebrew downloads, npm’s package cache, and pip’s HTTP and wheel caches. The **Show only items available for cleanup** checkbox starts checked. Clear it to inspect other measured storage. Choose **Delete All** to review every cleanup folder in the filtered list, or tick individual folders and choose **Review Selected**. Check the paths and sizes, then confirm **Move to Trash**. Diskey checks each selection again and reports any failures.
+Use **Delete…** on an app storage row to review that folder and move it to Trash or permanently delete it. Diskey uses Xcode’s Simulator service to remove the shared cache. A removed item disappears from the results after Diskey verifies removal. macOS manages virtual memory. **Delete All…** applies to the recognized cleanup candidates.
+
+Cleanup covers Xcode DerivedData, Chrome and Brave profile web caches, VS Code’s cached extension installers and web and JavaScript caches, Spotify’s web and JavaScript caches, Homebrew downloads, npm downloads, pip’s HTTP and wheel caches, CocoaPods downloads, and the Swift Package Manager repository cache. Click **Review…** on a row or choose **Review Selected** for multiple folders. Diskey asks running apps to quit normally, then checks each selected folder again before removing it. Apps may ask you to save your work.
 
 To explore another folder, click **Choose Folder to Scan** and select **Downloads** in the folder picker. Select a result to see its explanation and full path. Use the arrow on a folder row to open it, **Back** to return, and **Show in Finder** to reveal the selection. With the list focused, use the arrow keys to select a row and Return to open a selected folder.
 
@@ -39,7 +40,7 @@ Diskey adds up file lengths. An incomplete total includes only the data Diskey c
 
 ## Permanently delete items from Trash
 
-Open **Review Trash** from the welcome screen or cleanup results. Find the item in your home Trash, choose **Delete Permanently…**, then check the path and confirm. This action can’t be undone. If macOS blocks access to Trash, you can open it in Finder and choose **Delete Immediately** on the item.
+Open **Review Trash** from the welcome screen or cleanup results. Find the item in your home Trash, choose **Delete Permanently…**, then check the path and confirm. This action can’t be undone. If macOS blocks access to Trash, the cleanup review can still permanently delete eligible caches directly from their original locations.
 
 ## Run scanner tests
 

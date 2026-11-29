@@ -1,4 +1,3 @@
-import AppKit
 import DiskeyCore
 import SwiftUI
 
@@ -25,9 +24,8 @@ struct TrashReview: View {
             } else if let loadError {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(loadError)
-                    Text("You can open Trash in Finder and use Delete Immediately on the item you choose.")
+                    Text("For verified caches, use Delete Permanently from the cleanup review to remove them directly in Diskey.")
                         .foregroundStyle(.secondary)
-                    Button("Open Trash in Finder") { NSWorkspace.shared.open(URL.trashDirectory) }
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
             } else if items.isEmpty {

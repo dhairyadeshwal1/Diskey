@@ -118,10 +118,10 @@ public struct MacIndex: Sendable {
                 entries[id].bytes = overflow ? Int64.max : total
                 if overflow || entries[index].incomplete { entries[id].incomplete = true }
             }
-            if let explanation = rules[path], !entries[id].incomplete, entries[id].bytes > 0 {
+            if let rule = rules[path], !entries[id].incomplete, entries[id].bytes > 0 {
                 let item = ScanItem(url: URL(fileURLWithPath: path), kind: .folder, bytes: entries[id].bytes,
                                     isIncomplete: false, issue: nil, children: [])
-                if let candidate = policy.candidate(item, explanation: explanation, device: status.st_dev, inode: status.st_ino) {
+                if let candidate = policy.candidate(item, rule: rule, device: status.st_dev, inode: status.st_ino) {
                     cleanup.candidates.append(candidate)
                 }
             }

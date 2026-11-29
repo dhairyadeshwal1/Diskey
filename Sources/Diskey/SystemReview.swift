@@ -3,7 +3,7 @@ import DiskeyCore
 import SwiftUI
 
 struct SystemReview: View {
-    var onlyCleanup = false
+    let onlyCleanup: Bool
     let openTrash: () -> Void
     let close: () -> Void
     @State private var report: SystemReport?
@@ -11,11 +11,11 @@ struct SystemReview: View {
     @State private var location = ""
     @State private var count = 0
     @State private var generation = UUID()
-    @State private var cleanupOnly = true
-    @State private var pendingItems: [CleanupCandidate] = []
-    @State private var confirmation = false
-    @State private var moving = false
+    @State private var includeOtherStorage = false
+    @State private var pendingReview: CleanupSelection?
+    @State private var cleanupProgress: String?
     @State private var outcome = ""
+    @State private var removedPaths = Set<String>()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -28,36 +28,45 @@ struct SystemReview: View {
                 Button("Review Trash", action: openTrash)
                 Button(report == nil ? "Cancel" : "Back", action: close)
             }
+            if !outcome.isEmpty { Text(outcome).textSelection(.enabled) }
             if let report {
-                Text("Sizes add up file lengths. Shared or compressed data can occupy less space on disk.")
+                Text("Cleanup sizes add up file lengths. App and system storage shows allocated space. Actual recovery can differ.")
                     .foregroundStyle(.secondary)
                 if !onlyCleanup {
-                    Toggle("Show only items available for cleanup", isOn: $cleanupOnly)
-                    .toggleStyle(.checkbox)
-                    .help("Hide system services and other storage outside Diskey’s recognized cleanup locations.")
+                    Toggle("Scan other Library storage", isOn: $includeOtherStorage)
+                        .toggleStyle(.checkbox)
+                        .onChange(of: includeOtherStorage) { _ in restart() }
                 }
-                if !outcome.isEmpty { Text(outcome).textSelection(.enabled) }
                 List {
                     Section("Review for cleanup") {
                         if report.candidates.isEmpty {
                             Text("No recognized cleanup candidates found.")
                         }
                         ForEach(report.candidates) { candidate in
-                            Toggle(isOn: Binding(get: { selected.contains(candidate.id) }, set: { checked in
-                                if checked { selected.insert(candidate.id) }
-                                else { selected.remove(candidate.id) }
-                            })) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("\(candidate.item.name) · \(size(candidate.item.bytes))").bold()
-                                    Text(candidate.explanation)
-                                    Text(candidate.item.url.path).font(.caption).foregroundStyle(.secondary)
+                            HStack {
+                                Toggle(isOn: Binding(get: { selected.contains(candidate.id) }, set: { checked in
+                                    if checked { selected.insert(candidate.id) }
+                                    else { selected.remove(candidate.id) }
+                                })) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("\(candidate.name) · \(size(candidate.item.bytes))").bold()
+                                        Text(candidate.explanation)
+                                        Text(candidate.item.url.path).font(.caption).foregroundStyle(.secondary)
+                                    }
                                 }
-                                .padding(.vertical, 4)
+                                .toggleStyle(.checkbox)
+                                Spacer()
+                                Button("Review…") { review([candidate]) }.buttonStyle(.bordered)
                             }
-                            .toggleStyle(.checkbox)
+                            .padding(.vertical, 4)
                         }
                     }
-                    if !cleanupOnly {
+                    if !report.storageDetails.isEmpty {
+                        Section("App and system storage") {
+                            ForEach(report.storageDetails) { detail in storageRow(detail) }
+                        }
+                    }
+                    if includeOtherStorage {
                         Section("Storage by item · largest first") {
                             if report.findings.isEmpty { Text("No measured items in these locations.") }
                             ForEach(report.findings) { item in
@@ -68,9 +77,6 @@ struct SystemReview: View {
                                     }
                                     Spacer()
                                     Text(size(item.bytes) + (item.isIncomplete ? " · Incomplete" : ""))
-                                    Button("Show in Finder") {
-                                        NSWorkspace.shared.activateFileViewerSelecting([item.url])
-                                    }
                                 }
                             }
                         }
@@ -82,7 +88,7 @@ struct SystemReview: View {
                     }
                 }
                 HStack {
-                    Text("\(report.candidates.count) cleanup folders · \(report.cleanupBytes.formatted()) bytes")
+                    Text("\(report.candidates.count.formatted()) eligible · \(size(report.cleanupBytes))")
                     Spacer()
                     Button("Review Selected (\(selected.count))") {
                         review(report.candidates.filter { selected.contains($0.id) })
@@ -94,23 +100,45 @@ struct SystemReview: View {
                 }
             } else {
                 Spacer()
-                ProgressView().frame(maxWidth: .infinity)
+                ProgressView(onlyCleanup ? "Checking known cleanup locations…" : "Scanning System Data…")
+                    .frame(maxWidth: .infinity)
                 Text(location).lineLimit(2).frame(maxWidth: .infinity)
                 Text("\(count.formatted()) items checked").frame(maxWidth: .infinity)
                 Spacer()
             }
         }
         .padding()
-        .disabled(moving)
-        .overlay { if moving { ProgressView("Moving selected items to Trash…").padding().background(.regularMaterial) } }
-        .task(id: generation) { await discover() }
-        .alert("Move \(pendingItems.count) cleanup folders to Trash?", isPresented: $confirmation) {
-            Button("Cancel", role: .cancel) { pendingItems.removeAll() }
-            Button("Move to Trash", role: .destructive) { moveReviewed(pendingItems) }
-        } message: {
-            let paths = pendingItems.map { "\($0.id.path) · \(size($0.item.bytes))" }
-            Text((paths + ["To free up space, permanently delete these folders from Review Trash."]).joined(separator: "\n\n"))
+        .disabled(cleanupProgress != nil)
+        .overlay {
+            if let cleanupProgress { ProgressView(cleanupProgress).padding().background(.regularMaterial) }
         }
+        .task(id: generation) { await discover() }
+        .sheet(item: $pendingReview) { selection in
+            CacheCleanupConfirmation(items: selection.items) { permanently in
+                pendingReview = nil
+                clean(selection.items, permanently: permanently)
+            }
+        }
+    }
+
+    private func storageRow(_ detail: StorageDetail) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                let amount = detail.item.isIncomplete
+                    ? (detail.item.bytes == 0 ? "Size unavailable" : "\(size(detail.item.bytes)) measured")
+                    : size(detail.item.bytes)
+                Text("\(detail.name) · \(amount)").bold()
+                Text(detail.action)
+                Text(detail.item.url.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            Spacer()
+            if let removal = detail.removal {
+                Button("Delete…") { review([removal]) }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Delete \(detail.name)")
+            }
+        }
+        .padding(.vertical, 4)
     }
 
     private func size(_ bytes: Int64) -> String {
@@ -119,6 +147,7 @@ struct SystemReview: View {
 
     private func restart() {
         selected.removeAll()
+        removedPaths.removeAll()
         report = nil
         count = 0
         location = ""
@@ -127,8 +156,9 @@ struct SystemReview: View {
 
     @MainActor private func discover() async {
         let id = generation
+        let scanOtherStorage = includeOtherStorage
         let worker = Task.detached(priority: .utility) {
-            try SystemScan().discover(onlyCleanup: onlyCleanup) { path, total in
+            try SystemScan().discover(onlyCleanup: onlyCleanup, includeOtherStorage: scanOtherStorage) { path, total in
                 Task { @MainActor in
                     guard generation == id, report == nil else { return }
                     location = path
@@ -137,35 +167,127 @@ struct SystemReview: View {
             }
         }
         await withTaskCancellationHandler {
-            let result = try? await worker.value
-            if !Task.isCancelled, generation == id { report = result }
+            guard var result = try? await worker.value, !Task.isCancelled, generation == id else { return }
+            result.removeItems(at: removedPaths)
+            report = result
+            selected.formIntersection(result.candidates.map(\.id))
         } onCancel: { worker.cancel() }
     }
 
     private func review(_ items: [CleanupCandidate]) {
         guard !items.isEmpty else { return }
-        pendingItems = items
-        confirmation = true
+        pendingReview = CleanupSelection(items: items)
     }
 
-    private func moveReviewed(_ items: [CleanupCandidate]) {
-        pendingItems.removeAll()
-        moving = true
+    @MainActor private func clean(_ items: [CleanupCandidate], permanently: Bool) {
+        guard cleanupProgress == nil, !items.isEmpty else { return }
+        outcome = ""
+        cleanupProgress = "Preparing cleanup…"
         Task {
-            let message = await Task.detached(priority: .userInitiated) {
-                var moved = 0
-                var failures: [String] = []
-                for item in items {
-                    do {
-                        try SystemScan().moveToTrash(item)
-                        moved += 1
-                    } catch { failures.append("\(item.id.path): \(error.localizedDescription)") }
+            let apps = Set(items.compactMap(\.quitApplication))
+            let requested = apps.filter { app in
+                !NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleIdentifier).isEmpty
+            }
+            if !requested.isEmpty {
+                cleanupProgress = "Waiting for \(requested.map(\.name).sorted().joined(separator: ", ")) to quit…"
+                for app in requested {
+                    for running in NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleIdentifier) {
+                        _ = running.terminate()
+                    }
                 }
-                return (["Moved \(moved) of \(items.count) folders to Trash."] + failures).joined(separator: "\n")
-            }.value
-            outcome = message
-            moving = false
-            restart()
+                let deadline = ContinuousClock.now + .seconds(20)
+                while ContinuousClock.now < deadline,
+                      requested.contains(where: { !NSRunningApplication.runningApplications(withBundleIdentifier: $0.bundleIdentifier).isEmpty }) {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+            }
+            var removed = 0
+            var failures: [String] = []
+            for item in items {
+                if let app = item.quitApplication,
+                   !NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleIdentifier).isEmpty {
+                    failures.append("\(item.name): \(app.name) stayed open. Finish any save prompt and retry.")
+                    continue
+                }
+                cleanupProgress = "Cleaning \(item.name)…"
+                let appQuit = item.quitApplication.map { requested.contains($0) } ?? false
+                let failure = await Task.detached(priority: .userInitiated) { () -> String? in
+                    do {
+                        let scan = SystemScan()
+                        if permanently { try scan.deletePermanently(item, afterQuittingApp: appQuit) }
+                        else { try scan.moveToTrash(item, afterQuittingApp: appQuit) }
+                        return nil
+                    } catch { return "\(item.id.path): \(error.localizedDescription)" }
+                }.value
+                if let failure {
+                    failures.append(failure)
+                } else {
+                    let path = item.id.path
+                    removedPaths.insert(path)
+                    report?.removeItems(at: [path])
+                    selected.remove(item.id)
+                    removed += 1
+                }
+            }
+            let summary = permanently
+                ? "Permanently deleted \(removed) of \(items.count) selected."
+                : "Moved \(removed) of \(items.count) selected to Trash."
+            outcome = ([summary] + failures).joined(separator: "\n")
+            cleanupProgress = nil
+            generation = UUID()
+        }
+    }
+}
+
+private struct CleanupSelection: Identifiable {
+    let id = UUID()
+    let items: [CleanupCandidate]
+}
+
+private struct CacheCleanupConfirmation: View {
+    let items: [CleanupCandidate]
+    let clean: (Bool) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmPermanent = false
+    private var canMoveToTrash: Bool { items.allSatisfy(\.canMoveToTrash) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Review \(items.count.formatted()) cleanup items").font(.title2.bold())
+            List(items) { item in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(item.name) · \(ByteCountFormatter.string(fromByteCount: item.item.bytes, countStyle: .decimal))").bold()
+                    Text(item.id.path).textSelection(.enabled)
+                    Text(item.explanation).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+            }
+            let appNames = Set(items.compactMap { $0.quitApplication?.name }).sorted()
+            if !appNames.isEmpty {
+                Text("Diskey will ask these apps to quit if they’re running: \(appNames.joined(separator: ", ")). Save prompts may appear.")
+                    .foregroundStyle(.secondary)
+            }
+            if !canMoveToTrash {
+                Text("Xcode’s Simulator service will remove the shared cache files.")
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                if canMoveToTrash {
+                    Button("Move to Trash") { clean(false) }
+                }
+                Button("Delete Permanently…") { confirmPermanent = true }
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding()
+        .frame(width: 630, height: 380)
+        .alert("Permanently delete \(items.count.formatted()) reviewed items?", isPresented: $confirmPermanent) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete Permanently", role: .destructive) { clean(true) }
+        } message: {
+            Text("The reviewed data will be permanently deleted. You can’t undo this action.")
         }
     }
 }
