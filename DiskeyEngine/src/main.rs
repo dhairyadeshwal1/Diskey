@@ -1,0 +1,303 @@
+use std::env;
+use std::io::{self, BufRead, Read, Write};
+use std::path::PathBuf;
+
+use diskey_engine::{Cancellation, CleanupPlan, DiskeyEngine, NativeBridge, ScanOptions};
+use serde::Deserialize;
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("DiskeyEngine: {error}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let mut arguments = env::args_os().skip(1);
+    let command = arguments.next();
+    let serve = match command.as_deref().and_then(|s| s.to_str()) {
+        Some("scan") => false,
+        Some("serve") => true,
+        Some("explore") => return explore(arguments).map_err(Into::into),
+        Some("storage") => return storage(arguments).map_err(Into::into),
+        Some("--help" | "-h") | None => {
+            println!(
+                "DiskeyEngine — macOS storage analysis and reversible cleanup\n\nUsage: diskey-engine scan --home PATH --apps PATH [--apps PATH ...]\n       [--native-bridge ABSOLUTE_PATH] [--exclude HOME_RELATIVE_PATH]\n       [--no-leftovers] [--max-entries N] [--remember-ownership]\n\n       diskey-engine explore --root PATH [--duplicates]\n       [--max-content-bytes N] [--max-entries N] [--large-min-bytes N]\n       [--exclude SCOPE_RELATIVE_PATH]\n\n       diskey-engine storage --home PATH [--shared-library PATH]\n       [--virtual-memory PATH] [--include-other-storage] [--max-entries N]\n\nscan is read-only unless ownership history is explicitly enabled. serve uses the same arguments, requires a native bridge,\nand accepts JSON-lines commands for the app's live review session.\nSaved reports cannot authorize cleanup. No permanent deletion is implemented.\nOn Linux, use macOS-shaped fixtures only."
+            );
+            return Ok(());
+        }
+        _ => return Err("Expected 'scan', 'serve', 'explore', 'storage', or '--help'".into()),
+    };
+    let mut home = None;
+    let mut roots = vec![];
+    let mut exclusions = vec![];
+    let mut leftovers = true;
+    let mut max_entries = None;
+    let mut native = None;
+    let mut remember = false;
+    while let Some(argument) = arguments.next() {
+        match argument.to_str() {
+            Some("--home") => {
+                home = Some(PathBuf::from(
+                    arguments.next().ok_or("--home needs a path")?,
+                ))
+            }
+            Some("--apps") => roots.push(PathBuf::from(
+                arguments.next().ok_or("--apps needs a path")?,
+            )),
+            Some("--exclude") => exclusions.push(PathBuf::from(
+                arguments.next().ok_or("--exclude needs a relative path")?,
+            )),
+            Some("--no-leftovers") => leftovers = false,
+            Some("--remember-ownership") => remember = true,
+            Some("--native-bridge") => {
+                native = Some(NativeBridge::new(PathBuf::from(
+                    arguments.next().ok_or("--native-bridge needs a path")?,
+                )))
+            }
+            Some("--max-entries") => {
+                max_entries = Some(
+                    arguments
+                        .next()
+                        .ok_or("--max-entries needs a number")?
+                        .to_str()
+                        .ok_or("Invalid number")?
+                        .parse::<u64>()?,
+                )
+            }
+            _ => return Err(format!("Unknown argument: {}", argument.to_string_lossy()).into()),
+        }
+    }
+    if roots.is_empty() {
+        return Err("Supply at least one --apps directory; an incomplete inventory must not imply absent apps".into());
+    }
+    let mut options = ScanOptions::new(home.ok_or("Supply --home explicitly")?, roots);
+    options.exclusions = exclusions;
+    options.include_possible_leftovers = leftovers;
+    options.remember_ownership = remember;
+    if let Some(limit) = max_entries {
+        options.limits.max_entries = limit;
+    }
+    if serve {
+        return run_session(options, native.ok_or("serve requires --native-bridge")?)
+            .map_err(Into::into);
+    }
+    let engine = DiskeyEngine::new()?;
+    let report = match native {
+        Some(native) => engine.scan_with_native(&options, Cancellation::default(), &native)?,
+        None => engine.scan(&options, Cancellation::default())?,
+    };
+    let mut output = io::stdout().lock();
+    serde_json::to_writer_pretty(&mut output, &report)?;
+    writeln!(output)?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Request {
+    Prepare { indices: Vec<usize> },
+    Quarantine,
+    CancelPlan,
+    Recovery,
+    Restore { id: String },
+    Trash { id: String },
+    Rescan,
+    Quit,
+}
+
+fn run_session(mut options: ScanOptions, native: NativeBridge) -> io::Result<()> {
+    options.progress = Some(diskey_engine::ProgressObserver(std::sync::Arc::new(
+        |progress| {
+            let _ = emit(serde_json::json!({ "event": "progress", "progress": progress }));
+        },
+    )));
+    let engine = DiskeyEngine::new()?;
+    let mut session = engine.session(&options, &native, Cancellation::default())?;
+    emit(serde_json::json!({ "event": "scan", "report": session.report() }))?;
+    let mut plan: Option<CleanupPlan> = None;
+    let mut input = io::stdin().lock();
+    loop {
+        let mut line = Vec::new();
+        let count = Read::by_ref(&mut input)
+            .take(1024 * 1024 + 1)
+            .read_until(b'\n', &mut line)?;
+        if count == 0 {
+            return Ok(());
+        }
+        if count > 1024 * 1024 {
+            return Err(io::Error::other("Session request exceeds limit"));
+        }
+        let response = (|| -> io::Result<serde_json::Value> {
+            let request: Request = serde_json::from_slice(&line)?;
+            match request {
+                Request::Quit => Ok(serde_json::json!({ "event": "quit" })),
+                Request::Prepare { indices } => {
+                    plan = None;
+                    let prepared = session.prepare(&indices, &native, Cancellation::default())?;
+                    let response = serde_json::json!({ "event": "plan", "candidates": prepared.candidates().collect::<Vec<_>>() });
+                    plan = Some(prepared);
+                    Ok(response)
+                }
+                Request::Quarantine => {
+                    let prepared = plan
+                        .take()
+                        .ok_or_else(|| io::Error::other("Review a plan in this session first"))?;
+                    Ok(
+                        serde_json::json!({ "event": "receipt", "receipt": prepared.quarantine(&native, Cancellation::default())? }),
+                    )
+                }
+                Request::CancelPlan => {
+                    plan = None;
+                    Ok(serde_json::json!({ "event": "cancelled" }))
+                }
+                Request::Recovery => Ok(
+                    serde_json::json!({ "event": "recovery", "items": DiskeyEngine::recovery_items(&options.home)? }),
+                ),
+                Request::Restore { id } => Ok(
+                    serde_json::json!({ "event": "restored", "item": DiskeyEngine::restore(&options.home, &id)? }),
+                ),
+                Request::Trash { id } => Ok(
+                    serde_json::json!({ "event": "trashed", "item": DiskeyEngine::trash_recovery(&options.home, &id, &native, Cancellation::default())? }),
+                ),
+                Request::Rescan => {
+                    plan = None;
+                    session = engine.session(&options, &native, Cancellation::default())?;
+                    Ok(serde_json::json!({ "event": "scan", "report": session.report() }))
+                }
+            }
+        })();
+        match response {
+            Ok(value) => {
+                let quit = value["event"] == "quit";
+                emit(value)?;
+                if quit {
+                    return Ok(());
+                }
+            }
+            Err(error) => {
+                emit(serde_json::json!({ "event": "error", "message": error.to_string() }))?
+            }
+        }
+    }
+}
+
+fn emit(value: serde_json::Value) -> io::Result<()> {
+    let mut output = io::stdout().lock();
+    serde_json::to_writer(&mut output, &value)?;
+    writeln!(output)?;
+    output.flush()
+}
+
+fn explore(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
+    let mut root = None;
+    let mut exclusions = Vec::new();
+    let mut duplicates = false;
+    let mut content_budget = None;
+    let mut entries = None;
+    let mut large_minimum = None;
+    while let Some(argument) = arguments.next() {
+        let mut value = || {
+            arguments
+                .next()
+                .ok_or_else(|| io::Error::other("Missing explore argument value"))
+        };
+        match argument.to_str() {
+            Some("--root") => root = Some(PathBuf::from(value()?)),
+            Some("--exclude") => exclusions.push(PathBuf::from(value()?)),
+            Some("--duplicates") => duplicates = true,
+            Some("--max-content-bytes") => {
+                content_budget = Some(
+                    value()?
+                        .to_string_lossy()
+                        .parse::<u64>()
+                        .map_err(io::Error::other)?,
+                )
+            }
+            Some("--max-entries") => {
+                entries = Some(
+                    value()?
+                        .to_string_lossy()
+                        .parse::<u64>()
+                        .map_err(io::Error::other)?,
+                )
+            }
+            Some("--large-min-bytes") => {
+                large_minimum = Some(
+                    value()?
+                        .to_string_lossy()
+                        .parse::<u64>()
+                        .map_err(io::Error::other)?,
+                )
+            }
+            _ => return Err(io::Error::other("Unknown explore argument")),
+        }
+    }
+    let mut options = diskey_engine::ExplorerOptions::new(
+        root.ok_or_else(|| io::Error::other("explore requires --root"))?,
+    );
+    options.exclusions = exclusions;
+    options.detect_duplicates = duplicates;
+    if let Some(limit) = content_budget {
+        options.max_content_bytes = limit;
+    }
+    if let Some(limit) = entries {
+        options.limits.max_entries = limit;
+    }
+    if let Some(limit) = large_minimum {
+        options.minimum_large_file_bytes = limit;
+    }
+    let report = DiskeyEngine::new()?.explore(&options, Cancellation::default())?;
+    emit(serde_json::to_value(report)?)
+}
+
+fn storage(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
+    let mut home = None;
+    let mut shared = None;
+    let mut vm = None;
+    let mut include_other = false;
+    let mut max_entries = None;
+    while let Some(argument) = arguments.next() {
+        let mut value = || {
+            arguments
+                .next()
+                .ok_or_else(|| io::Error::other("Missing storage argument value"))
+        };
+        match argument.to_str() {
+            Some("--home") => home = Some(PathBuf::from(value()?)),
+            Some("--shared-library") => shared = Some(PathBuf::from(value()?)),
+            Some("--virtual-memory") => vm = Some(PathBuf::from(value()?)),
+            Some("--include-other-storage") => include_other = true,
+            Some("--max-entries") => {
+                max_entries = Some(
+                    value()?
+                        .to_string_lossy()
+                        .parse::<u64>()
+                        .map_err(io::Error::other)?,
+                )
+            }
+            _ => return Err(io::Error::other("Unknown storage argument")),
+        }
+    }
+    let mut options = diskey_engine::StorageOptions::new(
+        home.ok_or_else(|| io::Error::other("storage requires --home"))?,
+    );
+    options.shared_library = shared;
+    options.virtual_memory = vm;
+    options.include_other_storage = include_other;
+    if let Some(limit) = max_entries {
+        options.limits.max_entries = limit;
+    }
+    options.progress = Some(diskey_engine::ProgressObserver(std::sync::Arc::new(
+        |progress| {
+            let _ = emit(serde_json::json!({ "event": "progress", "progress": progress }));
+        },
+    )));
+    match DiskeyEngine::new()?.inspect_storage(&options, Cancellation::default()) {
+        Ok(report) => emit(serde_json::json!({ "event": "storage", "storage": report })),
+        Err(error) => {
+            emit(serde_json::json!({ "event": "error", "message": error.to_string() }))?;
+            Err(error)
+        }
+    }
+}

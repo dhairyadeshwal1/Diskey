@@ -45,7 +45,6 @@ public struct MacIndex: Sendable {
     private let root: URL
     private let home: URL
     public private(set) var limits: [String] = []
-    public private(set) var cleanup = SystemReport()
     public var count: Int { entries.count }
 
     public init() {
@@ -61,10 +60,7 @@ public struct MacIndex: Sendable {
         entries.removeAll()
         limits.removeAll()
         appNames.removeAll()
-        cleanup = SystemReport()
         try Task.checkCancellation()
-        let policy = SystemScan(home: home, sharedLibrary: URL(fileURLWithPath: "/Library"))
-        let rules = policy.cleanupPaths
         var devices = Set<dev_t>()
         var info = stat()
         guard lstat(root.path, &info) == 0 else { throw POSIXError(.EACCES) }
@@ -118,18 +114,10 @@ public struct MacIndex: Sendable {
                 entries[id].bytes = overflow ? Int64.max : total
                 if overflow || entries[index].incomplete { entries[id].incomplete = true }
             }
-            if let rule = rules[path], !entries[id].incomplete, entries[id].bytes > 0 {
-                let item = ScanItem(url: URL(fileURLWithPath: path), kind: .folder, bytes: entries[id].bytes,
-                                    isIncomplete: false, issue: nil, children: [])
-                if let candidate = policy.candidate(item, rule: rule, device: status.st_dev, inode: status.st_ino) {
-                    cleanup.candidates.append(candidate)
-                }
-            }
             return id
         }
 
         _ = try visit(root.path, name: root.lastPathComponent, parent: -1)
-        cleanup.candidates.sort { $0.item.bytes > $1.item.bytes }
         progress(count, root.path)
     }
 

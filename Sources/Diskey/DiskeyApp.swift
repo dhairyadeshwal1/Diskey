@@ -6,10 +6,13 @@ import SwiftUI
 struct DiskeyApp: App {
     var body: some Scene {
         WindowGroup("Diskey") {
-            ScanView()
-                .frame(minWidth: 680, minHeight: 440)
+            WorkspaceView()
+                .frame(minWidth: 980, minHeight: 660)
         }
-        .defaultSize(width: 900, height: 580)
+        .defaultSize(width: 1120, height: 760)
+        .windowToolbarStyle(.unified)
+
+        Settings { InterfaceSettings() }
     }
 }
 

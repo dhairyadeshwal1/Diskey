@@ -1,94 +1,34 @@
+import AppKit
 import DiskeyCore
 import SwiftUI
 
 struct ScanView: View {
-    private enum StorageReview { case cleanup, systemData }
-
-    @State private var storageReview: StorageReview?
-    @State private var trashOpen = false
-    @State private var commandText = ""
-    @State private var macCommand: String?
     @StateObject private var model = ScanModel()
 
     var body: some View {
-        Group {
-            if let storageReview {
-                SystemReview(onlyCleanup: storageReview == .cleanup, openTrash: openTrash) { self.storageReview = nil }
-            } else if let macCommand {
-                MacReview(initialCommand: macCommand, openCleanup: openCleanup, openTrash: openTrash) {
-                    self.macCommand = nil
-                }
-            } else if let name = model.scanningName {
-                VStack(spacing: 12) {
-                    Text("Scanning \(name)").font(.title2)
-                    ProgressView().controlSize(.large).accessibilityLabel("Scanning in progress")
-                    Text("\(model.scannedCount.formatted()) items scanned")
-                        .monospacedDigit()
-                    Button("Cancel", action: model.cancel)
-                        .keyboardShortcut(.cancelAction)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        VStack(alignment: .leading, spacing: 20) {
+            PageHeading(title: "Space Explorer", subtitle: "Follow the space, one folder at a time.") {
+                Button("Choose Folder…", action: model.chooseFolder)
+                    .buttonStyle(.borderedProminent)
+            }.padding([.horizontal, .top], 28)
+            if let name = model.scanningName {
+                VStack(spacing: 14) {
+                    ProgressView().controlSize(.large)
+                    Text("Measuring \(name)").font(.title2.weight(.semibold))
+                    Text("\(model.scannedCount.formatted()) items checked").monospacedDigit().foregroundStyle(.secondary)
+                    Button("Cancel", action: model.cancel).keyboardShortcut(.cancelAction)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let folder = model.folder {
                 results(for: folder)
             } else {
-                VStack(spacing: 10) {
-                    Text("Diskey").font(.largeTitle)
-                    if model.wasCanceled {
-                        Text("Scan canceled.").foregroundStyle(.secondary)
-                    }
-                    Button("Scan My Mac") { macCommand = "" }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .keyboardShortcut(.defaultAction)
-                    Text("Search files, folders, and apps, then review what to move to Trash.")
-                    Button("Find Cleanup Candidates", action: openCleanup)
-                    Button("Scan System Data") { storageReview = .systemData }
-                    Button("Review Trash", action: openTrash)
-                    chooseButton.padding(.top, 12)
-                    Text("Start with Downloads if you’re unsure")
-                    Text("Scanning won’t change your files")
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 0) {
+                    QuietState(symbol: "folder", title: model.wasCanceled ? "Scan canceled" : "Every folder tells a story", detail: "Choose a folder to see its largest files and subfolders. Downloads is a good place to start.")
+                    Button("Choose Folder…", action: model.chooseFolder)
+                        .controlSize(.large).padding(.bottom, 48)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .safeAreaInset(edge: .top) {
-            if macCommand == nil && storageReview == nil && model.scanningName == nil {
-                HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Type a command, e.g. delete YouTube or clean up my mac", text: $commandText)
-                        .onSubmit(submitCommand)
-                    Button("Run Command", action: submitCommand)
-                        .disabled(commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                .padding(.horizontal)
-                .padding(.vertical, 8)
-            }
-        }
-        .onDisappear {
-            if model.scanningName != nil { model.cancel() }
-        }
-        .sheet(isPresented: $trashOpen) { TrashReview() }
-    }
-
-    private func openTrash() { trashOpen = true }
-
-    private func openCleanup() {
-        macCommand = nil
-        storageReview = .cleanup
-    }
-
-    private func submitCommand() {
-        guard !commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        if MacCommand(commandText) == .cleanup {
-            openCleanup()
-        } else {
-            macCommand = commandText
-        }
-    }
-
-    private var chooseButton: some View {
-        Button("Choose Folder to Scan", action: model.chooseFolder)
+        .onDisappear { if model.scanningName != nil { model.cancel() } }
     }
 
     private func results(for folder: ScanItem) -> some View {
@@ -103,8 +43,7 @@ struct ScanView: View {
                 Button("Show in Finder", action: model.showInFinder)
                     .keyboardShortcut("r", modifiers: .command)
                 Spacer()
-                Button("Scan System Data") { storageReview = .systemData }
-                chooseButton
+
             }
             .padding()
 
@@ -132,22 +71,25 @@ struct ScanView: View {
             }
 
             Divider()
-            HSplitView {
-                if folder.children.isEmpty {
-                    Text(emptyMessage(folder))
-                        .foregroundStyle(.secondary)
+            GeometryReader { geometry in
+                HStack(spacing: 0) {
+                    if folder.children.isEmpty {
+                        Text(emptyMessage(folder))
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        List(folder.children, selection: $model.selection) { item in
+                            row(item).tag(item.id)
+                        }
+                        .listStyle(.inset)
+                        .id(folder.id)
                         .frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    List(folder.children, selection: $model.selection) { item in
-                        row(item).tag(item.id)
                     }
-                    .listStyle(.inset)
-                    .id(folder.id)
-                    .frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
-                }
 
-                details(model.selectedItem ?? folder)
-                    .frame(minWidth: 280, idealWidth: 320)
+                    Divider()
+                    details(model.selectedItem ?? folder)
+                        .frame(minWidth: 240, idealWidth: 280, maxWidth: 300)
+                }.frame(width: geometry.size.width, height: geometry.size.height)
             }
         }
     }
@@ -155,10 +97,11 @@ struct ScanView: View {
     private func row(_ item: ScanItem) -> some View {
         HStack(spacing: 8) {
             Image(systemName: icon(item.kind))
-                .foregroundStyle(.secondary)
-                .frame(width: 18)
+                .foregroundStyle(item.kind == .folder ? Color.accentColor : .secondary)
+                .frame(width: 22)
                 .accessibilityHidden(true)
             Text(item.name)
+                .padding(.vertical, 5)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(item.name)

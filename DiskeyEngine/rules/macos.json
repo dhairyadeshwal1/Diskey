@@ -1,0 +1,296 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "xcode.derived-data",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Developer/Xcode/DerivedData"
+      },
+      "owner_bundle_id": "com.apple.dt.Xcode",
+      "explanation": "Xcode build intermediates and indexes at its standard DerivedData location.",
+      "consequences": "Finish builds and stop Xcode and command-line build tools first. The next build and indexing may take longer.",
+      "process_names": [
+        "Xcode",
+        "xcodebuild",
+        "swift",
+        "clang",
+        "clang++",
+        "swift-frontend",
+        "swift-build",
+        "swift-package",
+        "XCBBuildService",
+        "SWBBuildService",
+        "SourceKitService"
+      ]
+    },
+    {
+      "id": "homebrew.downloads",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Caches/Homebrew/downloads"
+      },
+      "explanation": "Downloaded Homebrew package archives at the standard user cache location.",
+      "consequences": "Finish installations first. Packages may need downloading again; custom cache locations are not covered.",
+      "process_names": [
+        "brew",
+        "ruby"
+      ]
+    },
+    {
+      "id": "npm.downloads",
+      "selector": {
+        "type": "exact",
+        "path": ".npm/_cacache"
+      },
+      "explanation": "npm's content-addressed download cache at its default location.",
+      "consequences": "Finish package operations first. Future installations may require a network connection.",
+      "process_names": [
+        "npm",
+        "node",
+        "pnpm"
+      ]
+    },
+    {
+      "id": "pip.http",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Caches/pip/http-v2"
+      },
+      "explanation": "pip HTTP download cache at its default macOS location.",
+      "consequences": "Finish package operations first. Future installations may download these files again.",
+      "process_names": [
+        "pip",
+        "pip3",
+        "python",
+        "python3"
+      ]
+    },
+    {
+      "id": "pip.wheels",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Caches/pip/wheels"
+      },
+      "explanation": "pip's locally cached built wheels.",
+      "consequences": "Finish package operations first. Packages may need rebuilding or downloading again.",
+      "process_names": [
+        "pip",
+        "pip3",
+        "python",
+        "python3"
+      ]
+    },
+    {
+      "id": "cocoapods.downloads",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Caches/CocoaPods"
+      },
+      "explanation": "CocoaPods dependency download cache at its standard location.",
+      "consequences": "Finish pod installations first. Future dependency resolution may require downloads.",
+      "process_names": [
+        "pod",
+        "ruby",
+        "xcodebuild"
+      ]
+    },
+    {
+      "id": "swiftpm.repositories",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Caches/org.swift.swiftpm/repositories"
+      },
+      "explanation": "Swift Package Manager's shared dependency repository cache.",
+      "consequences": "Finish builds and package operations first. Dependencies may need fetching again.",
+      "process_names": [
+        "swift",
+        "swift-build",
+        "xcodebuild"
+      ]
+    },
+    {
+      "id": "vscode.web-cache",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Application Support/Code/Cache"
+      },
+      "owner_bundle_id": "com.microsoft.VSCode",
+      "explanation": "VS Code's web resource cache, separate from workspace state and extensions.",
+      "consequences": "Quit VS Code and its helpers first. Resources may need downloading again.",
+      "process_names": [
+        "Code",
+        "Code Helper"
+      ]
+    },
+    {
+      "id": "vscode.code-cache",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Application Support/Code/CachedData"
+      },
+      "owner_bundle_id": "com.microsoft.VSCode",
+      "explanation": "Generated JavaScript cache used by VS Code.",
+      "consequences": "Quit VS Code and its helpers first. The editor may take longer to start while rebuilding the cache.",
+      "process_names": [
+        "Code",
+        "Code Helper"
+      ]
+    },
+    {
+      "id": "vscode.extension-installers",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Application Support/Code/CachedExtensionVSIXs"
+      },
+      "owner_bundle_id": "com.microsoft.VSCode",
+      "explanation": "Cached VS Code extension installers, separate from installed extensions.",
+      "consequences": "Finish updates and quit VS Code first. Reinstalling an extension may require downloading it again.",
+      "process_names": [
+        "Code",
+        "Code Helper"
+      ]
+    },
+    {
+      "id": "chrome.web-cache",
+      "selector": {
+        "type": "chromium_profiles",
+        "root": "Library/Caches/Google/Chrome",
+        "suffix": "Cache/Cache_Data"
+      },
+      "owner_bundle_id": "com.google.Chrome",
+      "explanation": "Chrome web cache in its Default and numbered profiles. Cookies and browsing history are outside this rule.",
+      "consequences": "Quit Chrome and its helpers first. Previously cached web resources may need downloading again.",
+      "process_names": [
+        "Google Chrome",
+        "Google Chrome Helper"
+      ]
+    },
+    {
+      "id": "brave.web-cache",
+      "selector": {
+        "type": "chromium_profiles",
+        "root": "Library/Caches/BraveSoftware/Brave-Browser",
+        "suffix": "Cache/Cache_Data"
+      },
+      "owner_bundle_id": "com.brave.Browser",
+      "explanation": "Brave web cache in its Default and numbered profiles. Cookies and browsing history are outside this rule.",
+      "consequences": "Quit Brave and its helpers first. Previously cached web resources may need downloading again.",
+      "process_names": [
+        "Brave Browser",
+        "Brave Browser Helper"
+      ]
+    },
+    {
+      "id": "cargo.downloads",
+      "selector": {
+        "type": "exact",
+        "path": ".cargo/registry/cache"
+      },
+      "explanation": "Downloaded or built package cache at the tool\u2019s standard location.",
+      "consequences": "Finish package operations first. Packages may need downloading or rebuilding; offline installations may no longer work.",
+      "process_names": [
+        "cargo",
+        "rustc"
+      ]
+    },
+    {
+      "id": "bun.downloads",
+      "selector": {
+        "type": "exact",
+        "path": ".bun/install/cache"
+      },
+      "explanation": "Downloaded or built package cache at the tool\u2019s standard location.",
+      "consequences": "Finish package operations first. Packages may need downloading or rebuilding; offline installations may no longer work.",
+      "process_names": [
+        "bun"
+      ]
+    },
+    {
+      "id": "pip.xdg-http",
+      "selector": {
+        "type": "exact",
+        "path": ".cache/pip/http-v2"
+      },
+      "explanation": "Downloaded or built package cache at the tool\u2019s standard location.",
+      "consequences": "Finish package operations first. Packages may need downloading or rebuilding; offline installations may no longer work.",
+      "process_names": [
+        "pip",
+        "pip3",
+        "python",
+        "python3"
+      ]
+    },
+    {
+      "id": "pip.xdg-wheels",
+      "selector": {
+        "type": "exact",
+        "path": ".cache/pip/wheels"
+      },
+      "explanation": "Downloaded or built package cache at the tool\u2019s standard location.",
+      "consequences": "Finish package operations first. Packages may need downloading or rebuilding; offline installations may no longer work.",
+      "process_names": [
+        "pip",
+        "pip3",
+        "python",
+        "python3"
+      ]
+    },
+    {
+      "id": "spotify.default.web",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Caches/com.spotify.client/Default/Cache/Cache_Data"
+      },
+      "owner_bundle_id": "com.spotify.client",
+      "explanation": "Spotify web resource or generated code cache, separate from its broader media storage.",
+      "consequences": "Quit Spotify first. Web resources and generated code may need downloading or rebuilding.",
+      "process_names": [
+        "Spotify",
+        "Spotify Helper"
+      ]
+    },
+    {
+      "id": "spotify.default.code",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Caches/com.spotify.client/Default/Code Cache"
+      },
+      "owner_bundle_id": "com.spotify.client",
+      "explanation": "Spotify web resource or generated code cache, separate from its broader media storage.",
+      "consequences": "Quit Spotify first. Web resources and generated code may need downloading or rebuilding.",
+      "process_names": [
+        "Spotify",
+        "Spotify Helper"
+      ]
+    },
+    {
+      "id": "spotify.browser.web",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Caches/com.spotify.client/Browser/Cache/Cache_Data"
+      },
+      "owner_bundle_id": "com.spotify.client",
+      "explanation": "Spotify web resource or generated code cache, separate from its broader media storage.",
+      "consequences": "Quit Spotify first. Web resources and generated code may need downloading or rebuilding.",
+      "process_names": [
+        "Spotify",
+        "Spotify Helper"
+      ]
+    },
+    {
+      "id": "spotify.browser.code",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Caches/com.spotify.client/Browser/Code Cache"
+      },
+      "owner_bundle_id": "com.spotify.client",
+      "explanation": "Spotify web resource or generated code cache, separate from its broader media storage.",
+      "consequences": "Quit Spotify first. Web resources and generated code may need downloading or rebuilding.",
+      "process_names": [
+        "Spotify",
+        "Spotify Helper"
+      ]
+    }
+  ]
+}

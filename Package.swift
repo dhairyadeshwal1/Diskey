@@ -7,6 +7,7 @@ let package = Package(
     products: [.executable(name: "Diskey", targets: ["Diskey"])],
     targets: [
         .target(name: "DiskeyCore"),
+        .executableTarget(name: "DiskeyNativeBridge"),
         .executableTarget(name: "Diskey", dependencies: ["DiskeyCore"]),
         .testTarget(name: "DiskeyCoreTests", dependencies: ["DiskeyCore"])
     ]

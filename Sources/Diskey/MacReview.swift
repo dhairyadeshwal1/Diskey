@@ -27,21 +27,23 @@ struct MacReview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Scan My Mac").font(.title2.bold())
-                Spacer()
+            PageHeading(title: "File Search", subtitle: "Find a file, folder, or app on your Mac.") {
                 if index != nil || scanError != nil {
                     Button("Scan Again") { rescan() }
+                } else {
+                    Button("Cancel", action: close)
                 }
-                Button("Review Trash", action: openTrash)
-                Button(index == nil && scanError == nil ? "Cancel" : "Back", action: close)
             }
-            HStack {
-                TextField("Type delete YouTube, a filename, or clean up my mac", text: $text)
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search by name or enter a command…", text: $text)
+                    .textFieldStyle(.plain)
                     .onSubmit { submit() }
-                Button("Search") { submit() }
-                Button("Review Cleanup", action: openCleanup)
+                Button("Search") { submit() }.disabled(index == nil)
             }
+            .padding(10)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.1)))
             if let activity {
                 Text(activity).textSelection(.enabled)
             }
@@ -59,10 +61,11 @@ struct MacReview: View {
                 else if case .search("") = command { Text("Enter a file, folder, or app name after the command.") }
                 else if matches.isEmpty { Text("No matching names in the accessible scan results.") }
                 List(matches) { match in
-                    HStack {
-                        VStack(alignment: .leading) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "doc.text").foregroundStyle(Color.accentColor).frame(width: 24)
+                        VStack(alignment: .leading, spacing: 4) {
                             Text(match.url.lastPathComponent).bold()
-                            Text(match.url.path).font(.caption).textSelection(.enabled)
+                            Text(match.url.path).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(match.url.path).textSelection(.enabled)
                         }
                         Spacer()
                         Text(size(match.bytes) + (match.incomplete ? " · Incomplete" : ""))
@@ -92,7 +95,7 @@ struct MacReview: View {
             }
             Spacer(minLength: 0)
         }
-        .padding()
+        .padding(28)
         .disabled(busy)
         .onAppear { text = initialCommand; command = MacCommand(initialCommand) }
         .task(id: scanID) { await scan() }
