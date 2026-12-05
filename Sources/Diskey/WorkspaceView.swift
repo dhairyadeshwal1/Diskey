@@ -2,10 +2,11 @@ import AppKit
 import SwiftUI
 
 private enum Destination: String, CaseIterable, Identifiable {
-    case overview, cleanup, systemData, explorer, search, trash
+    case overview, applications, cleanup, systemData, explorer, search, trash
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .applications: return "Applications"
         case .overview: return "Overview"
         case .cleanup: return "Cleanup"
         case .systemData: return "System Data"
@@ -16,6 +17,7 @@ private enum Destination: String, CaseIterable, Identifiable {
     }
     var symbol: String {
         switch self {
+        case .applications: return "square.grid.2x2"
         case .overview: return "internaldrive"
         case .cleanup: return "sparkles"
         case .systemData: return "externaldrive"
@@ -27,6 +29,7 @@ private enum Destination: String, CaseIterable, Identifiable {
 }
 
 struct WorkspaceView: View {
+    @ObservedObject var session: DiskeySession
     @State private var destination: Destination? = .overview
     @AppStorage("appearance") private var appearance = "system"
 
@@ -37,6 +40,7 @@ struct WorkspaceView: View {
                     navigationRow(.overview)
                     navigationRow(.cleanup)
                     navigationRow(.systemData)
+                    navigationRow(.applications)
                 }
                 Section("Files") {
                     navigationRow(.explorer)
@@ -61,16 +65,18 @@ struct WorkspaceView: View {
                     switch destination ?? .overview {
                     case .overview:
                         OverviewView { destination = $0 }
+                    case .applications:
+                        ApplicationsView(model: session.applications)
                     case .cleanup:
-                        EngineReview { destination = .overview }
+                        EngineReview(model: session.cleanup) { destination = .overview }
                     case .systemData:
-                        SystemReview(openCleanup: { destination = .cleanup }, openTrash: { destination = .trash }) { destination = .overview }
+                        SystemReview(openCleanup: { destination = .cleanup }, openTrash: { destination = .trash }, close: { destination = .overview }, model: session.storage)
                     case .explorer:
-                        ScanView()
+                        ScanView(model: session.explorer)
                     case .search:
-                        MacReview(initialCommand: "", openCleanup: { destination = .cleanup }, openTrash: { destination = .trash }) { destination = .overview }
+                        MacReview(model: session.search, openCleanup: { destination = .cleanup })
                     case .trash:
-                        TrashReview(embedded: true)
+                        TrashReview(embedded: true, didMutate: { session.filesChanged($0) })
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -133,6 +139,8 @@ private struct OverviewView: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Explore your storage").font(.headline).padding(.bottom, 6)
+                    toolRow(.applications, description: "Remove apps and review their related files.")
+                    Divider().padding(.leading, 48)
                     toolRow(.explorer, description: "See what’s taking up space, folder by folder.")
                     Divider().padding(.leading, 48)
                     toolRow(.systemData, description: "Inspect caches, app data, and developer storage.")

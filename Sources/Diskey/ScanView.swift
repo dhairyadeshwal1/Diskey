@@ -3,32 +3,40 @@ import DiskeyCore
 import SwiftUI
 
 struct ScanView: View {
-    @StateObject private var model = ScanModel()
+    @ObservedObject var model: ScanModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             PageHeading(title: "Space Explorer", subtitle: "Follow the space, one folder at a time.") {
+                Button("Startup Disk") { model.startScan(URL(fileURLWithPath: "/System/Volumes/Data")) }
+                Button("Refresh", action: model.refreshFolder).disabled(model.scope == nil || model.scanning)
                 Button("Choose Folder…", action: model.chooseFolder)
                     .buttonStyle(.borderedProminent)
             }.padding([.horizontal, .top], 28)
-            if let name = model.scanningName {
-                VStack(spacing: 14) {
-                    ProgressView().controlSize(.large)
-                    Text("Measuring \(name)").font(.title2.weight(.semibold))
-                    Text("\(model.scannedCount.formatted()) items checked").monospacedDigit().foregroundStyle(.secondary)
-                    Button("Cancel", action: model.cancel).keyboardShortcut(.cancelAction)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let folder = model.folder {
+            if model.scanning {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(model.progress)
+                    Spacer()
+                    Button("Cancel", action: model.cancel)
+                }.padding(.horizontal, 28)
+            }
+            if let date = model.scannedAt {
+                Text("Last scanned \(date.formatted(date: .omitted, time: .standard))\(model.stale ? " · Needs refresh" : "")")
+                    .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 28)
+            }
+            if let error = model.error { Text(error).padding(.horizontal, 28) }
+            if model.cancelled { Text("Scan canceled. Previous results, if any, are retained.").padding(.horizontal, 28) }
+            if let folder = model.folder {
                 results(for: folder)
             } else {
                 VStack(spacing: 0) {
-                    QuietState(symbol: "folder", title: model.wasCanceled ? "Scan canceled" : "Every folder tells a story", detail: "Choose a folder to see its largest files and subfolders. Downloads is a good place to start.")
+                    QuietState(symbol: "folder", title: model.scanning ? "Measuring this folder" : model.cancelled ? "Scan canceled" : "Every folder tells a story", detail: model.scanning ? "You can keep using Diskey while this scan runs." : "Choose a folder to see its largest files and subfolders. Downloads is a good place to start.")
                     Button("Choose Folder…", action: model.chooseFolder)
                         .controlSize(.large).padding(.bottom, 48)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .onDisappear { if model.scanningName != nil { model.cancel() } }
     }
 
     private func results(for folder: ScanItem) -> some View {
@@ -82,6 +90,7 @@ struct ScanView: View {
                             row(item).tag(item.id)
                         }
                         .listStyle(.inset)
+                        .background(RememberScroll(offset: Binding(get: { model.scrollOffsets[folder.url] ?? 0 }, set: { model.scrollOffsets[folder.url] = $0 })))
                         .id(folder.id)
                         .frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
                     }

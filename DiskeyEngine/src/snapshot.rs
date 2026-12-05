@@ -22,8 +22,61 @@ pub(crate) fn capture(
     limits: &ScanLimits,
     cancellation: &Cancellation,
 ) -> io::Result<TreeSnapshot> {
+    capture_directory(root, relative, limits, cancellation, false)
+}
+
+pub(crate) fn capture_removal(
+    root: &Root,
+    relative: &Path,
+    limits: &ScanLimits,
+    cancellation: &Cancellation,
+) -> io::Result<TreeSnapshot> {
+    if cancellation.is_cancelled() {
+        return Err(io::Error::other("Inspection cancelled"));
+    }
+    match root.entry_type(relative)? {
+        FileType::Directory => capture_directory(root, relative, limits, cancellation, true),
+        FileType::RegularFile => {
+            let file = root.open_regular(relative)?;
+            let stat = fs::fstat(file)?;
+            let mut hash = Sha256::new();
+            hash.update(stat.st_dev.to_le_bytes());
+            hash.update(stat.st_ino.to_le_bytes());
+            hash.update(stat.st_size.to_le_bytes());
+            hash.update(stat.st_mtime.to_le_bytes());
+            hash.update(stat.st_mtime_nsec.to_le_bytes());
+            Ok(TreeSnapshot {
+                identity: identity(&stat),
+                digest: hash.finalize().to_vec(),
+                measurement: Measurement {
+                    logical_bytes: stat.st_size.max(0) as u64,
+                    allocated_bytes: (stat.st_blocks.max(0) as u64).saturating_mul(512),
+                    unique_files: 1,
+                    complete: true,
+                    ..Measurement::default()
+                },
+            })
+        }
+        _ => Err(io::Error::other(
+            "Linked and special-file targets are not removable",
+        )),
+    }
+}
+
+fn capture_directory(
+    root: &Root,
+    relative: &Path,
+    limits: &ScanLimits,
+    cancellation: &Cancellation,
+    preserve_links: bool,
+) -> io::Result<TreeSnapshot> {
     let fd = root.open_dir(relative)?;
-    let stamp = identity(&fs::fstat(&fd)?);
+    let root_stat = fs::fstat(&fd)?;
+    #[cfg(target_os = "macos")]
+    if preserve_links && root_stat.st_flags & 0x40000000 != 0 {
+        return Err(io::Error::other("Cloud placeholder requires manual review"));
+    }
+    let stamp = identity(&root_stat);
     let mut context = ScanContext::new(limits.clone(), cancellation.clone());
     let mut hash = Sha256::new();
     let mut measurement = Measurement::default();
@@ -36,6 +89,7 @@ pub(crate) fn capture(
         &mut context,
         &mut measurement,
         &mut seen,
+        preserve_links,
     )?;
     if identity(&fs::fstat(root.open_dir(relative)?)?) != stamp {
         return Err(io::Error::other("Snapshot root changed"));
@@ -48,7 +102,7 @@ pub(crate) fn capture(
     })
 }
 
-#[allow(clippy::unnecessary_cast)]
+#[allow(clippy::unnecessary_cast, clippy::too_many_arguments)]
 fn walk(
     fd: OwnedFd,
     path: &Path,
@@ -57,6 +111,7 @@ fn walk(
     context: &mut ScanContext,
     measurement: &mut Measurement,
     seen: &mut HashSet<(u64, u64)>,
+    preserve_links: bool,
 ) -> io::Result<()> {
     if !context.visit(path, path.components().count()) {
         return Err(io::Error::other("Snapshot interrupted or exceeded limits"));
@@ -97,6 +152,10 @@ fn walk(
         if stat.st_dev as u64 != device {
             return Err(io::Error::other("Snapshot crossed a volume"));
         }
+        #[cfg(target_os = "macos")]
+        if preserve_links && stat.st_flags & 0x40000000 != 0 {
+            return Err(io::Error::other("Cloud placeholder requires manual review"));
+        }
         hash.update((child.as_os_str().as_bytes().len() as u64).to_le_bytes());
         hash.update(child.as_os_str().as_bytes());
         hash.update(serde_json::to_vec(&identity(&stat))?);
@@ -113,7 +172,16 @@ fn walk(
                 if identity(&stat) != identity(&fs::fstat(&opened)?) {
                     return Err(io::Error::other("Directory replaced during snapshot"));
                 }
-                walk(opened, &child, device, hash, context, measurement, seen)?;
+                walk(
+                    opened,
+                    &child,
+                    device,
+                    hash,
+                    context,
+                    measurement,
+                    seen,
+                    preserve_links,
+                )?;
             }
             FileType::RegularFile => {
                 if seen.insert((stat.st_dev as u64, stat.st_ino as u64)) {
@@ -126,6 +194,18 @@ fn walk(
                         .saturating_add((stat.st_blocks.max(0) as u64).saturating_mul(512));
                 } else {
                     measurement.hard_link_aliases += 1;
+                }
+            }
+            FileType::Symlink if preserve_links => {
+                let target = fs::readlinkat(directory.fd()?, &name, Vec::new())?;
+                hash.update(target.to_bytes());
+                if identity(&fs::statat(
+                    directory.fd()?,
+                    &name,
+                    AtFlags::SYMLINK_NOFOLLOW,
+                )?) != identity(&stat)
+                {
+                    return Err(io::Error::other("Link changed during snapshot"));
                 }
             }
             _ => return Err(io::Error::other("Snapshot contains a link or special file")),

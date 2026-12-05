@@ -15,14 +15,16 @@ func trash(_ request: TrashRequest) throws -> Data {
     let home = URL(fileURLWithPath: request.home).standardizedFileURL
     let source = URL(fileURLWithPath: request.path).standardizedFileURL
     let recovery = home.appendingPathComponent("Library/Application Support/DiskeyEngine/Recovery", isDirectory: true)
-    guard source.deletingLastPathComponent() == recovery,
+    let uninstallRecovery = home.appendingPathComponent("Library/Application Support/DiskeyEngine/UninstallRecovery", isDirectory: true)
+    let isUninstall = source.deletingLastPathComponent() == uninstallRecovery
+    guard source.deletingLastPathComponent() == recovery || isUninstall,
           source.lastPathComponent.hasPrefix("diskey-"), source.pathExtension == "item",
           source.resolvingSymlinksInPath() == source else {
         throw CocoaError(.fileWriteInvalidFileName)
     }
     var attributes = stat()
     guard lstat(source.path, &attributes) == 0,
-          attributes.st_mode & S_IFMT == S_IFDIR,
+          (attributes.st_mode & S_IFMT == S_IFDIR || (isUninstall && attributes.st_mode & S_IFMT == S_IFREG)),
           UInt64(attributes.st_dev) == request.device,
           UInt64(attributes.st_ino) == request.inode else {
         throw CocoaError(.fileReadUnknown)
@@ -95,7 +97,7 @@ func collect(_ request: Request) throws -> Snapshot {
     for app in NSWorkspace.shared.runningApplications {
         if let id = app.bundleIdentifier { result.running_bundle_ids.insert(id.lowercased()) }
         if let url = app.bundleURL { pending.append((url.path, "running_application")) }
-        if let executable = app.executableURL { result.process_names.insert(executable.lastPathComponent.lowercased()) }
+        if let executable = app.executableURL { result.process_names.insert(executable.lastPathComponent.lowercased()); result.process_names.insert(executable.path.lowercased()) }
     }
     if request.activity_only == true {
         result.signatures_complete = false
@@ -173,6 +175,7 @@ func collectProcesses(_ result: inout Snapshot) throws {
         for line in text.split(separator: "\n") {
             let command = line.trimmingCharacters(in: .whitespaces)
             result.process_names.insert(URL(fileURLWithPath: command).lastPathComponent.lowercased())
+            if command.hasPrefix("/") { result.process_names.insert(command.lowercased()) }
         }
         result.processes_complete = true
     } else { result.failures.append("Process inventory unavailable") }

@@ -3,6 +3,15 @@ import DiskeyCore
 import SwiftUI
 
 @MainActor
+protocol EngineServing: AnyObject {
+    func start() async throws -> EngineResponse
+    func send(_ command: EngineCommand) async throws -> EngineResponse
+    func stop()
+}
+
+extension EngineClient: EngineServing {}
+
+@MainActor
 final class EngineReviewModel: ObservableObject {
     @Published var report: EngineReport?
     @Published var selected = Set<String>()
@@ -11,20 +20,58 @@ final class EngineReviewModel: ObservableObject {
     @Published var plan: [EngineCandidate]?
     @Published var recovery: [EngineRecoveryItem]?
     @Published var receipt: EngineReceipt?
-    private var client: EngineClient?
+    private var client: (any EngineServing)?
     private var generation = UUID()
     private var connected = false
+    private var attempted = false
+    private var scanning = false
+    private var mutating = false
+    private let makeClient: (@escaping @Sendable (EngineProgress) -> Void) -> any EngineServing
+    var scrollOffset: CGFloat = 0
+    private var task: Task<Void, Never>?
+    private var confirmation = UUID()
+    private let coordinator: ScanCoordinator
+    @Published var filter = "all"
+    @Published var query = ""
+    @Published var focused: String?
+    @Published private(set) var scannedAt: Date?
+    @Published private(set) var stale = false
+    var didMutate: (([String]) -> Void)?
+
+    init(coordinator: ScanCoordinator, makeClient: ((@escaping @Sendable (EngineProgress) -> Void) -> any EngineServing)? = nil) {
+        self.coordinator = coordinator
+        self.makeClient = makeClient ?? { progress in
+            let directory = Bundle.main.executableURL!.deletingLastPathComponent()
+            let home = FileManager.default.homeDirectoryForCurrentUser
+            var roots = [URL(fileURLWithPath: "/Applications"), URL(fileURLWithPath: "/System/Applications")]
+            let userApps = home.appendingPathComponent("Applications")
+            if FileManager.default.fileExists(atPath: userApps.path) { roots.append(userApps) }
+            return EngineClient(engine: directory.appendingPathComponent("diskey-engine"), native: directory.appendingPathComponent("DiskeyNativeBridge"), home: home, applicationRoots: roots, onProgress: progress)
+        }
+    }
+
+    func ensure() { if !attempted { start() } }
+    func invalidate(clear: Bool = false) {
+        if scanning { stop() }
+        stale = true
+        selected = []
+        dismissReview()
+        if clear { report = nil }
+    }
+    func dismissReview() {
+        confirmation = UUID()
+        if plan != nil { cancelPlan() }
+        recovery = nil
+    }
 
     func start() {
         stop()
+        attempted = true
+        scanning = true
+        error = nil
         let generation = UUID()
         self.generation = generation
-        let directory = Bundle.main.executableURL!.deletingLastPathComponent()
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        var roots = [URL(fileURLWithPath: "/Applications"), URL(fileURLWithPath: "/System/Applications")]
-        let userApps = home.appendingPathComponent("Applications")
-        if FileManager.default.fileExists(atPath: userApps.path) { roots.append(userApps) }
-        let client = EngineClient(engine: directory.appendingPathComponent("diskey-engine"), native: directory.appendingPathComponent("DiskeyNativeBridge"), home: home, applicationRoots: roots) { [weak self] progress in
+        let client = makeClient { [weak self] progress in
             Task { @MainActor [weak self] in
                 guard let self, self.generation == generation, self.busy != nil else { return }
                 self.busy = "\(progress.phase.replacingOccurrences(of: "_", with: " ").capitalized) · \(progress.visitedEntries.formatted()) entries checked"
@@ -32,67 +79,121 @@ final class EngineReviewModel: ObservableObject {
         }
         self.client = client
         busy = "Inspecting applications and cache contents…"
-        Task {
+        task = Task {
             do {
-                let response = try await client.start()
+                let response = try await coordinator.run { try await client.start() }
                 guard self.generation == generation else { return }
                 report = response.report
                 connected = true
+                stale = false
+                scannedAt = Date()
             } catch {
                 guard self.generation == generation else { return }
                 self.error = error.localizedDescription
             }
             busy = nil
+            scanning = false
         }
     }
 
     func prepare() {
-        guard let report else { return }
+        guard connected, !stale, let report else { return }
+        let confirmation = self.confirmation
         let indices = report.candidates.indices.filter { selected.contains(report.candidates[$0].id) }
-        send(.prepare(indices)) { self.plan = $0.candidates }
+        send(.prepare(indices)) {
+            guard self.confirmation == confirmation else { self.cancelPlan(); return }
+            self.plan = $0.candidates
+        }
     }
 
     func quarantine() {
+        guard plan != nil, !stale else { return }
         plan = nil
         send(.quarantine) { response in
             self.receipt = response.receipt
             self.selected = []
             self.report = nil
+            self.didMutate?(response.receipt?.items.map(\.original) ?? [])
         }
     }
 
-    func rescan() { selected = []; receipt = nil; if !connected { start() } else { send(.rescan) { self.report = $0.report } } }
+    func rescan() {
+        guard busy == nil else { return }
+        selected = []; receipt = nil; error = nil
+        if !connected { start() }
+        else {
+            stale = true
+            send(.rescan, scan: true) {
+                self.report = $0.report
+                self.scannedAt = Date()
+                self.stale = false
+            }
+        }
+    }
     func showRecovery() { send(.recovery) { self.recovery = $0.items } }
-    func restore(_ id: String) { send(.restore(id)) { _ in self.showRecovery() }; report = nil }
-    func trash(_ id: String) { send(.trash(id)) { _ in self.showRecovery() } }
+    func restore(_ id: String) {
+        let path = recovery?.first { $0.id == id }?.original
+        send(.restore(id)) { _ in
+            self.didMutate?(path.map { [$0] } ?? [])
+            self.showRecovery()
+        }
+    }
+    func trash(_ id: String) {
+        let path = recovery?.first { $0.id == id }?.original
+        send(.trash(id)) { _ in
+            self.didMutate?(path.map { [$0] } ?? [])
+            self.showRecovery()
+        }
+    }
     func cancelPlan() { plan = nil; send(.cancelPlan) { _ in } }
-    func stop() { generation = UUID(); client?.stop(); client = nil; busy = nil; connected = false }
+    func stop() {
+        let interruptedMutation = mutating
+        mutating = false
+        generation = UUID(); confirmation = UUID()
+        task?.cancel(); task = nil
+        client?.stop(); client = nil; busy = nil; connected = false
+        plan = nil; selected = []; stale = report != nil; scanning = false
+        if interruptedMutation { didMutate?([]) }
+    }
 
-    private func send(_ command: EngineCommand, received: @escaping (EngineResponse) -> Void) {
+    private func send(_ command: EngineCommand, scan: Bool = false, received: @escaping (EngineResponse) -> Void) {
         guard busy == nil, let client else { return }
         busy = "Checking and processing your request…"
+        scanning = scan
+        switch command {
+        case .quarantine, .restore, .trash: mutating = true
+        default: mutating = false
+        }
         let generation = self.generation
-        Task {
+        task = Task {
             do {
-                let response = try await client.send(command)
+                let response: EngineResponse
+                if scan { response = try await coordinator.run { try await client.send(command) } }
+                else { response = try await client.send(command) }
                 guard self.generation == generation else { return }
                 busy = nil
+                scanning = false
+                mutating = false
                 received(response)
             } catch {
                 guard self.generation == generation else { return }
                 busy = nil
+                scanning = false
+                mutating = false
                 self.error = error.localizedDescription
+                switch command {
+                case .rescan: client.stop(); connected = false
+                case .quarantine, .restore, .trash: self.didMutate?([])
+                default: break
+                }
             }
         }
     }
 }
 
 struct EngineReview: View {
+    @ObservedObject var model: EngineReviewModel
     let close: () -> Void
-    @StateObject private var model = EngineReviewModel()
-    @State private var filter = "all"
-    @State private var query = ""
-    @State private var focused: String?
     @State private var confirmTrash: EngineRecoveryItem?
 
     var body: some View {
@@ -102,6 +203,10 @@ struct EngineReview: View {
                     .disabled(model.busy != nil)
                 Button { model.rescan() } label: { Image(systemName: "arrow.clockwise") }
                     .disabled(model.busy != nil).help("Scan again").accessibilityLabel("Scan again")
+            }
+            if let date = model.scannedAt {
+                Text("Last scanned \(date.formatted(date: .omitted, time: .standard))\(model.stale ? " · Refresh before cleanup" : "")")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             if let busy = model.busy {
                 HStack(spacing: 12) {
@@ -131,8 +236,10 @@ struct EngineReview: View {
             }
         }
         .padding(28)
-        .task { model.start() }
-        .onDisappear { model.stop() }
+        .onAppear { model.ensure() }
+        .onChange(of: model.filter) { _ in model.scrollOffset = 0 }
+        .onChange(of: model.query) { _ in model.scrollOffset = 0 }
+        .onDisappear { model.dismissReview(); confirmTrash = nil }
         .alert("Engine could not finish", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK") { model.error = nil } } message: { Text(model.error ?? "") }
         .sheet(isPresented: Binding(get: { model.plan != nil }, set: { if !$0 { model.cancelPlan() } })) {
             VStack(alignment: .leading, spacing: 16) {
@@ -171,8 +278,8 @@ struct EngineReview: View {
 
     private func filtered(_ report: EngineReport) -> [EngineCandidate] {
         report.candidates.filter { item in
-            (filter == "all" || (filter == "leftovers" ? item.kind == "possible_app_leftover" : item.kind == "recognized_cache")) &&
-            (query.isEmpty || item.path.localizedCaseInsensitiveContains(query) || item.explanation.localizedCaseInsensitiveContains(query))
+            (model.filter == "all" || (model.filter == "leftovers" ? item.kind == "possible_app_leftover" : item.kind == "recognized_cache")) &&
+            (model.query.isEmpty || item.path.localizedCaseInsensitiveContains(model.query) || item.explanation.localizedCaseInsensitiveContains(model.query))
         }
     }
 
@@ -186,7 +293,7 @@ struct EngineReview: View {
                 .font(.callout).foregroundStyle(.secondary)
         }
         HStack(spacing: 16) {
-            Picker("Show", selection: $filter) {
+            Picker("Show", selection: $model.filter) {
                 Text("All Items").tag("all")
                 Text("Caches").tag("caches")
                 Text("Leftovers").tag("leftovers")
@@ -194,7 +301,7 @@ struct EngineReview: View {
             Spacer(minLength: 0)
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Filter results", text: $query).textFieldStyle(.plain)
+                TextField("Filter results", text: $model.query).textFieldStyle(.plain)
             }
             .padding(7)
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
@@ -210,13 +317,14 @@ struct EngineReview: View {
                         QuietState(symbol: "magnifyingglass", title: "No matching items", detail: "Try a different name or show all items.")
                             .frame(minWidth: 300)
                     } else {
-                        List(visible, selection: $focused) { candidate in
+                        List(visible, selection: $model.focused) { candidate in
                             candidateRow(candidate, report: report).tag(candidate.id)
                         }.listStyle(.inset).frame(minWidth: 300)
+                        .background(RememberScroll(offset: Binding(get: { model.scrollOffset }, set: { model.scrollOffset = $0 })))
                     }
                     Divider()
                     ScrollView {
-                        if let candidate = report.candidates.first(where: { $0.id == focused }) {
+                        if let candidate = report.candidates.first(where: { $0.id == model.focused }) {
                             candidateDetails(candidate)
                         } else {
                             VStack(spacing: 12) {
@@ -256,7 +364,7 @@ struct EngineReview: View {
             Spacer()
             Button("Review Selected…", action: model.prepare)
                 .buttonStyle(.borderedProminent).controlSize(.large)
-                .disabled(model.selected.isEmpty || model.busy != nil || report.budgetExhausted || report.cancelled)
+                .disabled(model.selected.isEmpty || model.stale || model.busy != nil || report.budgetExhausted || report.cancelled)
         }
     }
 
@@ -267,7 +375,7 @@ struct EngineReview: View {
                 set: { if $0 { model.selected.insert(candidate.id) } else { model.selected.remove(candidate.id) } }
             ))
             .toggleStyle(.checkbox).labelsHidden()
-            .disabled(!candidate.canQuarantine || model.busy != nil || report.budgetExhausted || report.cancelled)
+            .disabled(!candidate.canQuarantine || model.stale || model.busy != nil || report.budgetExhausted || report.cancelled)
             Image(systemName: candidate.kind == "possible_app_leftover" ? "app.dashed" : "folder")
                 .foregroundStyle(Color.accentColor).font(.title3).frame(width: 24)
             VStack(alignment: .leading, spacing: 5) {

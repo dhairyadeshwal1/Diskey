@@ -25,3 +25,9 @@ pub use native::{
     NativeSnapshot, TrashProvider,
 };
 pub use storage::{StorageItem, StorageOptions, StorageReport};
+
+mod uninstall;
+pub use uninstall::{
+    ApplicationList, UninstallApp, UninstallCandidate, UninstallPlan, UninstallReceipt,
+    UninstallRecord, UninstallReport, UninstallSession,
+};

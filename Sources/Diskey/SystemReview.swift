@@ -3,66 +3,54 @@ import DiskeyCore
 import SwiftUI
 
 @MainActor
-final class StorageReviewModel: ObservableObject {
-    @Published private(set) var report: EngineStorageReport?
-    @Published private(set) var progress = "Preparing storage inspection…"
-    @Published private(set) var scanning = false
-    @Published private(set) var error: String?
-    private var client: EngineClient?
-    private var generation = UUID()
+final class StorageReviewModel: RetainedScan<Bool, EngineStorageReport> {
+    var scrollOffset: CGFloat = 0
+    @Published var includeOtherStorage = false
+    var report: EngineStorageReport? { value }
 
-    func scan(includeOtherStorage: Bool) async {
-        stop()
-        let generation = UUID()
-        self.generation = generation
-        report = nil
-        error = nil
-        scanning = true
-        progress = "Checking known storage locations…"
-        guard let directory = Bundle.main.executableURL?.deletingLastPathComponent() else {
-            error = "Could not locate the engine executable."
-            scanning = false
-            return
-        }
-        let client = EngineClient(engine: directory.appendingPathComponent("diskey-engine"), native: directory.appendingPathComponent("DiskeyNativeBridge"), home: FileManager.default.homeDirectoryForCurrentUser, applicationRoots: []) { [weak self] progress in
-            Task { @MainActor [weak self] in
-                guard let self, self.generation == generation, self.scanning else { return }
-                self.progress = "\(progress.phase.replacingOccurrences(of: "_", with: " ").capitalized) · \(progress.visitedEntries.formatted()) entries checked"
+    init(coordinator: ScanCoordinator, scanOperation: Operation? = nil) {
+        super.init(coordinator: coordinator, operation: scanOperation ?? { includeOtherStorage, progress in
+            guard let directory = Bundle.main.executableURL?.deletingLastPathComponent() else {
+                throw CocoaError(.fileNoSuchFile)
             }
-        }
-        self.client = client
-        defer { client.stop() }
-        do {
-            let result = try await client.inspectStorage(sharedLibrary: URL(fileURLWithPath: "/Library"), virtualMemory: URL(fileURLWithPath: "/System/Volumes/VM"), includeOtherStorage: includeOtherStorage)
-            guard self.generation == generation, !Task.isCancelled else { return }
-            report = result
-        } catch {
-            guard self.generation == generation, !Task.isCancelled else { return }
-            self.error = error.localizedDescription
-        }
-        scanning = false
+            let client = EngineClient(engine: directory.appendingPathComponent("diskey-engine"), native: directory.appendingPathComponent("DiskeyNativeBridge"), home: FileManager.default.homeDirectoryForCurrentUser, applicationRoots: []) { update in
+                progress("\(update.phase.replacingOccurrences(of: "_", with: " ").capitalized) · \(update.visitedEntries.formatted()) entries checked")
+            }
+            defer { client.stop() }
+            return try await client.inspectStorage(sharedLibrary: URL(fileURLWithPath: "/Library"), virtualMemory: URL(fileURLWithPath: "/System/Volumes/VM"), includeOtherStorage: includeOtherStorage)
+        })
     }
-
-    func stop() { generation = UUID(); client?.stop(); client = nil; scanning = false }
 }
 
 struct SystemReview: View {
     let openCleanup: () -> Void
     let openTrash: () -> Void
     let close: () -> Void
-    @StateObject private var model = StorageReviewModel()
-    @State private var generation = UUID()
-    @State private var includeOtherStorage = false
+    @ObservedObject var model: StorageReviewModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             PageHeading(title: "System Data", subtitle: "A clearer view of the storage behind your apps.") {
-                Button("Scan Again") { generation = UUID() }.disabled(model.scanning)
+                Button("Scan Again") { model.refresh(model.includeOtherStorage) }.disabled(model.scanning)
                 Button("Review Cleanup", action: openCleanup)
             }
-            Toggle("Scan other Library storage", isOn: $includeOtherStorage)
+            Toggle("Scan other Library storage", isOn: $model.includeOtherStorage)
                 .toggleStyle(.checkbox)
-                .onChange(of: includeOtherStorage) { _ in generation = UUID() }
+                .onChange(of: model.includeOtherStorage) { _ in model.scrollOffset = 0; model.refresh(model.includeOtherStorage) }
+            if model.scanning {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(model.progress).lineLimit(1)
+                    Spacer()
+                    Button("Cancel", action: model.cancel)
+                }
+            }
+            if let date = model.scannedAt {
+                Text("Last scanned \(date.formatted(date: .omitted, time: .standard))\(model.stale ? " · Needs refresh" : "")")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if model.cancelled { Text("Inspection canceled. Previous results, if any, are retained.").font(.callout) }
+            if let error = model.error { Text(error).foregroundStyle(.secondary) }
             if let report = model.report {
                 Text(report.sizingNote).font(.caption).foregroundStyle(.secondary)
                 if report.budgetExhausted || report.cancelled {
@@ -88,7 +76,7 @@ struct SystemReview: View {
                             ForEach(report.storageDetails) { item in storageRow(item) }
                         }
                     }
-                    if includeOtherStorage {
+                    if model.includeOtherStorage {
                         Section("Storage by item · allocated blocks, largest first") {
                             if report.findings.isEmpty { Text("No measured items in these locations.") }
                             ForEach(report.findings) { item in storageRow(item) }
@@ -103,21 +91,19 @@ struct SystemReview: View {
                         }
                     }
                 }
+                .background(RememberScroll(offset: Binding(get: { model.scrollOffset }, set: { model.scrollOffset = $0 })))
                 Text("Storage inspection does not select anything for removal. Review Cleanup checks current eligibility before moving caches.")
                     .font(.caption).foregroundStyle(.secondary)
             } else if let error = model.error {
                 QuietState(symbol: "exclamationmark.triangle", title: "Inspection couldn’t finish", detail: error)
-                Button("Try Again") { generation = UUID() }
+                Button("Try Again") { model.refresh(model.includeOtherStorage) }
             } else {
-                Spacer()
-                ProgressView(model.progress).frame(maxWidth: .infinity)
-                HStack { Spacer(); Button("Cancel") { model.stop(); close() }; Spacer() }
-                Spacer()
+                QuietState(symbol: "internaldrive", title: model.scanning ? "Inspecting storage" : model.cancelled ? "Inspection canceled" : "Ready to inspect",
+                    detail: model.scanning ? "Checking the requested locations. You can keep using Diskey while this runs." : "Scan again to inspect these locations.")
             }
         }
         .padding(28)
-        .task(id: generation) { await model.scan(includeOtherStorage: includeOtherStorage) }
-        .onDisappear { model.stop() }
+        .onAppear { model.ensure(model.includeOtherStorage) }
     }
 
     private func storageRow(_ item: EngineStorageItem) -> some View {

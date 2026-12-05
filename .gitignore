@@ -4,3 +4,5 @@
 /target/
 /.cargo-cache/
 /docs/
+AGENTS.md
+CLAUDE.md

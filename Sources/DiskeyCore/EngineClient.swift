@@ -73,13 +73,21 @@ public struct EngineResponse: Decodable {
     public let item: EngineRecoveryItem?
     public let progress: EngineProgress?
     public let storage: EngineStorageReport?
+    public let applications: EngineApplicationList?
+    public let uninstallReport: EngineUninstallReport?
+    public let uninstallCandidates: [EngineUninstallCandidate]?
+    public let uninstallReceipt: EngineUninstallReceipt?
+    public let uninstallRecords: [EngineUninstallRecord]?
+    public let uninstallRecord: EngineUninstallRecord?
 }
 
 public enum EngineCommand {
-    case prepare([Int]), quarantine, cancelPlan, recovery, restore(String), trash(String), rescan
+    case inspectApp(String), uninstall, prepare([Int]), quarantine, cancelPlan, recovery, restore(String), trash(String), rescan
 
     fileprivate var object: [String: Any] {
         switch self {
+        case .inspectApp(let path): return ["op": "inspect", "path": path]
+        case .uninstall: return ["op": "uninstall"]
         case .prepare(let indices): return ["op": "prepare", "indices": indices]
         case .quarantine: return ["op": "quarantine"]
         case .cancelPlan: return ["op": "cancel_plan"]
@@ -109,6 +117,10 @@ public final class EngineClient: @unchecked Sendable {
     public init(engine: URL, native: URL, home: URL, applicationRoots: [URL], onProgress: @escaping @Sendable (EngineProgress) -> Void = { _ in }) {
         self.engine = engine; self.native = native; self.home = home; roots = applicationRoots
         self.onProgress = onProgress
+    }
+
+    public func startUninstaller() async throws -> EngineResponse {
+        try await start(arguments: ["uninstall", "--home", home.path, "--native-bridge", native.path] + roots.flatMap { ["--apps", $0.path] }, requiresNative: true)
     }
 
     public func start() async throws -> EngineResponse {

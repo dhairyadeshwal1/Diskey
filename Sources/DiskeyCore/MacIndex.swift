@@ -51,7 +51,7 @@ public struct MacIndex: Sendable {
         self.init(root: URL(fileURLWithPath: "/"), home: FileManager.default.homeDirectoryForCurrentUser)
     }
 
-    init(root: URL, home: URL) {
+    public init(root: URL, home: URL) {
         self.root = root
         self.home = home
     }
@@ -164,6 +164,35 @@ public struct MacIndex: Sendable {
               !parts.contains(where: { $0.hasPrefix(".") || $0.lowercased().hasSuffix(".app") }) else { return false }
         let standardFolders = ["Desktop", "Documents", "Downloads", "Music", "Pictures", "Movies", "Public"]
         return parts.count > 1 || !standardFolders.contains(String(first))
+    }
+
+    public static func review(_ url: URL) throws -> (index: MacIndex, match: DiskMatch) {
+        try review(url, home: FileManager.default.homeDirectoryForCurrentUser)
+    }
+
+    static func review(_ url: URL, home: URL) throws -> (index: MacIndex, match: DiskMatch) {
+        let target = url
+        guard !target.pathComponents.contains(".."), !target.pathComponents.contains("."), target.path != "/" else { throw ReviewError() }
+        var index = MacIndex(root: URL(fileURLWithPath: "/"), home: home)
+        var path = URL(fileURLWithPath: "/")
+        let components = ["/"] + target.pathComponents.dropFirst()
+        for (position, component) in components.enumerated() {
+            try Task.checkCancellation()
+            if position > 0 { path.appendPathComponent(component) }
+            var status = stat()
+            guard lstat(path.path, &status) == 0, status.st_mode & S_IFMT != S_IFLNK else { throw ReviewError() }
+            index.entries.append(DiskEntry(name: component, parent: position - 1, device: status.st_dev,
+                inode: status.st_ino, changed: status.st_ctimespec, folder: status.st_mode & S_IFMT == S_IFDIR,
+                regular: status.st_mode & S_IFMT == S_IFREG, bytes: status.st_size))
+        }
+        let id = index.entries.count - 1
+        guard index.eligible(index.entries[id], url: target) else { throw ReviewError() }
+        let measured = try FolderScanner().scan(target, retainingLevels: 0, sameVolumeOnly: true)
+        guard !measured.isIncomplete else { throw ReviewError() }
+        index.entries[id].bytes = measured.bytes
+        let match = DiskMatch(id: id, url: target, bytes: measured.bytes, incomplete: false, canTrash: true)
+        try index.move(match) { _ in }
+        return (index, match)
     }
 
     public func trash(_ match: DiskMatch) throws {

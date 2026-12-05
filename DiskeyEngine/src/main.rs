@@ -15,9 +15,10 @@ fn main() {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = env::args_os().skip(1);
     let command = arguments.next();
+    let uninstall = command.as_deref().is_some_and(|c| c == "uninstall");
     let serve = match command.as_deref().and_then(|s| s.to_str()) {
         Some("scan") => false,
-        Some("serve") => true,
+        Some("serve" | "uninstall") => true,
         Some("explore") => return explore(arguments).map_err(Into::into),
         Some("storage") => return storage(arguments).map_err(Into::into),
         Some("--help" | "-h") | None => {
@@ -26,7 +27,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             );
             return Ok(());
         }
-        _ => return Err("Expected 'scan', 'serve', 'explore', 'storage', or '--help'".into()),
+        _ => {
+            return Err(
+                "Expected 'scan', 'serve', 'uninstall', 'explore', 'storage', or '--help'".into(),
+            );
+        }
     };
     let mut home = None;
     let mut roots = vec![];
@@ -77,6 +82,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     options.remember_ownership = remember;
     if let Some(limit) = max_entries {
         options.limits.max_entries = limit;
+    }
+    if uninstall {
+        return uninstall_session(options, native.ok_or("uninstall requires --native-bridge")?)
+            .map_err(Into::into);
     }
     if serve {
         return run_session(options, native.ok_or("serve requires --native-bridge")?)
@@ -298,6 +307,108 @@ fn storage(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> io::Resul
         Err(error) => {
             emit(serde_json::json!({ "event": "error", "message": error.to_string() }))?;
             Err(error)
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum UninstallRequest {
+    Inspect { path: PathBuf },
+    Prepare { indices: Vec<usize> },
+    Uninstall,
+    CancelPlan,
+    Recovery,
+    Restore { id: String },
+    Trash { id: String },
+    Rescan,
+    Quit,
+}
+
+fn uninstall_session(mut options: ScanOptions, native: NativeBridge) -> io::Result<()> {
+    use diskey_engine::{UninstallPlan, UninstallSession};
+    options.progress = Some(diskey_engine::ProgressObserver(std::sync::Arc::new(
+        |progress| {
+            let _ = emit(serde_json::json!({"event": "progress", "progress": progress}));
+        },
+    )));
+    let mut session = UninstallSession::new(&options, Cancellation::default())?;
+    emit(serde_json::json!({"event": "applications", "applications": session.list}))?;
+    let mut plan: Option<UninstallPlan> = None;
+    let mut input = io::stdin().lock();
+    loop {
+        let mut line = Vec::new();
+        let count = Read::by_ref(&mut input)
+            .take(1024 * 1024 + 1)
+            .read_until(b'\n', &mut line)?;
+        if count == 0 {
+            return Ok(());
+        }
+        if count > 1024 * 1024 {
+            return Err(io::Error::other("Request exceeds limit"));
+        }
+        let response = (|| -> io::Result<serde_json::Value> {
+            match serde_json::from_slice::<UninstallRequest>(&line)? {
+                UninstallRequest::Quit => Ok(serde_json::json!({"event": "quit"})),
+                UninstallRequest::Inspect { path } => {
+                    plan = None;
+                    Ok(
+                        serde_json::json!({"event": "application", "uninstall_report": session.inspect(&path, &native, Cancellation::default())?}),
+                    )
+                }
+                UninstallRequest::Prepare { indices } => {
+                    plan = None;
+                    let prepared = session.prepare(&indices, &native, Cancellation::default())?;
+                    let response = serde_json::json!({"event": "plan", "uninstall_candidates": prepared.candidates()});
+                    plan = Some(prepared);
+                    Ok(response)
+                }
+                UninstallRequest::Uninstall => {
+                    let prepared = plan
+                        .take()
+                        .ok_or_else(|| io::Error::other("Review a removal plan first"))?;
+                    let receipt = prepared.execute(&native, Cancellation::default())?;
+                    session.report = None;
+                    Ok(serde_json::json!({"event": "uninstalled", "uninstall_receipt": receipt}))
+                }
+                UninstallRequest::CancelPlan => {
+                    plan = None;
+                    Ok(serde_json::json!({"event": "cancelled"}))
+                }
+                UninstallRequest::Rescan => {
+                    plan = None;
+                    session = UninstallSession::new(&options, Cancellation::default())?;
+                    Ok(serde_json::json!({"event": "applications", "applications": session.list}))
+                }
+                UninstallRequest::Recovery => Ok(
+                    serde_json::json!({"event": "recovery", "uninstall_records": UninstallSession::recovery(&options)?}),
+                ),
+                UninstallRequest::Restore { id } => {
+                    plan = None;
+                    Ok(
+                        serde_json::json!({"event": "restored", "uninstall_record": UninstallSession::restore(&options, &id)?}),
+                    )
+                }
+                UninstallRequest::Trash { id } => {
+                    plan = None;
+                    Ok(
+                        serde_json::json!({"event": "trashed", "uninstall_record": UninstallSession::trash(&options, &id, &native, Cancellation::default())?}),
+                    )
+                }
+            }
+        })();
+        match response {
+            Ok(value) => {
+                let quit = value["event"] == "quit";
+                emit(value)?;
+                if quit {
+                    return Ok(());
+                }
+            }
+            Err(error) => {
+                plan = None;
+                emit(serde_json::json!({"event": "error", "message": error.to_string()}))?;
+            }
         }
     }
 }

@@ -4,6 +4,7 @@ import SwiftUI
 
 struct TrashReview: View {
     var embedded = false
+    var didMutate: ([String]) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
     @State private var items: [Trash.Item] = []
     @State private var loadError: String?
@@ -90,6 +91,7 @@ struct TrashReview: View {
                 items = []
                 loadError = "Diskey couldn’t read your home Trash. \(error.localizedDescription)"
             }
+            if let item { didMutate([item.url.path]) }
             notice = result
             busy = false
         }

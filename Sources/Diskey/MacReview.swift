@@ -3,206 +3,115 @@ import DiskeyCore
 import SwiftUI
 
 struct MacReview: View {
-    let initialCommand: String
+    @ObservedObject var model: FileSearchModel
     let openCleanup: () -> Void
-    let openTrash: () -> Void
-    let close: () -> Void
-    @State private var text = ""
-    @State private var command = MacCommand.overview
-    @State private var index: MacIndex?
-    @State private var scanID = UUID()
-    @State private var searchID = UUID()
-    @State private var progress = ""
-    @State private var checked = 0
-    @State private var matches: [DiskMatch] = []
-    @State private var total = 0
-    @State private var limit = 100
-    @State private var searching = false
     @State private var limitsOpen = false
-    @State private var pending: DiskMatch?
-    @State private var confirming = false
-    @State private var busy = false
-    @State private var activity: String?
-    @State private var scanError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            PageHeading(title: "File Search", subtitle: "Find a file, folder, or app on your Mac.") {
-                if index != nil || scanError != nil {
-                    Button("Scan Again") { rescan() }
-                } else {
-                    Button("Cancel", action: close)
-                }
+            PageHeading(title: "File Search", subtitle: "Find files with your Mac’s existing search index.") {
+                Button("Refresh", action: model.refresh)
+                    .disabled(model.deep.scanning || model.preparing || model.moving)
             }
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search by name or enter a command…", text: $text)
+                TextField("Search by name…", text: $model.text)
                     .textFieldStyle(.plain)
+                    .onChange(of: model.text) { _ in model.queryChanged() }
                     .onSubmit { submit() }
-                Button("Search") { submit() }.disabled(index == nil)
+                Button("Search", action: submit)
             }
             .padding(10)
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.1)))
-            if let activity {
-                Text(activity).textSelection(.enabled)
-            }
-            if let index {
+            HStack {
+                if model.direct {
+                    Text("Direct search · \(model.deep.scope?.path ?? "")")
+                        .lineLimit(1).truncationMode(.middle).help(model.deep.scope?.path ?? "")
+                    Button("Use Spotlight", action: model.useSpotlight)
+                } else { Text("Spotlight · indexed locations") }
+                Spacer()
+                Button("Search Unindexed Locations…", action: model.chooseScope)
+            }.font(.callout).foregroundStyle(.secondary)
+            if model.deep.scanning {
                 HStack {
-                    Text("\(index.count.formatted()) items indexed · File lengths")
+                    ProgressView().controlSize(.small)
+                    Text(model.deep.progress).lineLimit(1).truncationMode(.middle)
                     Spacer()
+                    Button("Cancel Scan") { model.deep.cancel() }
+                }
+            }
+            if model.direct {
+                if let date = model.deep.scannedAt {
+                    Text("Last scanned \(date.formatted(date: .omitted, time: .standard)) · File lengths\(model.deep.stale ? " · Needs refresh" : "")")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if model.deep.cancelled { Text("Scan canceled. Any previous results are from the earlier scan.").font(.caption) }
+                if let error = model.deep.error { Text(error).foregroundStyle(.secondary) }
+                if let index = model.deep.value, !index.limits.isEmpty {
                     Button("Scan limits (\(index.limits.count))") { limitsOpen = true }
-                }.foregroundStyle(.secondary)
-                Text("Sizes add up file lengths. Shared or compressed data can occupy less space on disk.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text(command == .overview ? "Storage by top-level item" : "Which item did you mean?")
-                    .font(.headline)
-                if searching { ProgressView("Searching scanned names…") }
-                else if case .search("") = command { Text("Enter a file, folder, or app name after the command.") }
-                else if matches.isEmpty { Text("No matching names in the accessible scan results.") }
-                List(matches) { match in
+                }
+            }
+            if let notice = model.notice { Text(notice).font(.callout).textSelection(.enabled) }
+            if model.moving { ProgressView("Moving to Trash…").controlSize(.small) }
+            if model.preparing {
+                HStack { ProgressView().controlSize(.small); Text("Checking item…"); Button("Cancel", action: model.cancelReview) }
+            }
+            if model.searching { ProgressView("Searching…").controlSize(.small) }
+            if let error = model.error { Text(error).foregroundStyle(.secondary) }
+            if model.items.isEmpty {
+                QuietState(symbol: "magnifyingglass", title: emptyTitle,
+                    detail: model.text.isEmpty ? "Search for a file, folder, or app. Choose a folder for a deeper filesystem search." : "Try another name or search a folder directly. Results include only locations this search can access.")
+            } else {
+                List(model.items, selection: $model.selection) { item in
                     HStack(spacing: 12) {
-                        Image(systemName: "doc.text").foregroundStyle(Color.accentColor).frame(width: 24)
+                        FileIcon(url: item.url, size: 24)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(match.url.lastPathComponent).bold()
-                            Text(match.url.path).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(match.url.path).textSelection(.enabled)
+                            Text(item.url.lastPathComponent).fontWeight(.medium)
+                            Text(item.url.path).font(.caption).foregroundStyle(.secondary)
+                                .lineLimit(1).truncationMode(.middle).help(item.url.path)
                         }
                         Spacer()
-                        Text(size(match.bytes) + (match.incomplete ? " · Incomplete" : ""))
-                            .help("\(match.bytes.formatted()) measured bytes")
-                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([match.url]) }
-                        if match.canTrash {
-                            Button("Review…") {
-                                pending = match
-                                confirming = true
-                            }
-                        } else { Text("View only").foregroundStyle(.secondary) }
-                    }
+                        Text(item.bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
+                            .foregroundStyle(.secondary)
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+                        Button("Review…") { model.prepare(item) }.disabled(model.preparing || model.moving)
+                    }.tag(item.id).id(item.id)
                 }
-                if matches.count < total {
-                    Button("Show more (\(matches.count) of \(total))") {
-                        limit += 100
-                        searchID = UUID()
-                    }
+                .background(RememberScroll(offset: Binding(get: { model.scrollOffset }, set: { model.scrollOffset = $0 })))
+                if model.canShowMore {
+                    Button("Show more (\(model.items.count) of \(model.total))", action: model.showMore)
                 }
-            } else if let scanError {
-                Text(scanError)
-            } else {
-                ProgressView("Reading names and sizes on the startup disk…")
-                Text("\(checked.formatted()) items checked").monospacedDigit()
-                Text(progress).lineLimit(2).truncationMode(.middle)
-                Text("Diskey will show skipped locations and ask before moving any files.").foregroundStyle(.secondary)
             }
-            Spacer(minLength: 0)
+            Text("Search sizes are file lengths, not reclaimable disk space. Every removal requires a fresh check.")
+                .font(.caption).foregroundStyle(.secondary)
         }
         .padding(28)
-        .disabled(busy)
-        .onAppear { text = initialCommand; command = MacCommand(initialCommand) }
-        .task(id: scanID) { await scan() }
-        .task(id: searchID) { await search() }
+        .onDisappear { model.cancelReview() }
         .sheet(isPresented: $limitsOpen) {
             VStack(alignment: .leading) {
                 Text("Skipped or unreadable locations").font(.headline)
-                Text("Diskey skips symbolic link targets, attached volumes and alternate system mounts.")
-                List(index?.limits ?? [], id: \.self) { Text($0).textSelection(.enabled) }
+                List(model.deep.value?.limits ?? [], id: \.self) { Text($0) }
                 Button("Done") { limitsOpen = false }
             }.padding().frame(width: 540, height: 360)
         }
-        .alert("Move this item to Trash?", isPresented: $confirming, presenting: pending) { match in
-            Button("Cancel", role: .cancel) { pending = nil }
-            Button("Move to Trash", role: .destructive) { move(match) }
-        } message: { match in
-            Text("\(match.url.path) · \(match.bytes.formatted()) bytes\n\nYou can permanently delete this item from Review Trash.")
+        .alert("Move this item to Trash?", isPresented: Binding(get: { model.review != nil }, set: { if !$0 { model.cancelReview() } })) {
+            Button("Cancel", role: .cancel, action: model.cancelReview)
+            Button("Move to Trash", role: .destructive, action: model.moveReviewedItem)
+        } message: {
+            Text(model.review.map { "\($0.url.path)\n\(ByteCountFormatter.string(fromByteCount: $0.bytes, countStyle: .file)) · measured file lengths\n\nThe item will be checked again before moving." } ?? "")
         }
     }
 
-    private func size(_ bytes: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .decimal)
+    private var emptyTitle: String {
+        if model.error != nil { return "Search couldn’t finish" }
+        if model.text.isEmpty { return "What are you looking for?" }
+        if model.searching { return "Looking for matches" }
+        if model.direct && model.deep.scanning { return "Reading this folder" }
+        return model.direct ? "No matches in the scanned results" : "No indexed matches"
     }
 
     private func submit() {
-        let submitted = MacCommand(text)
-        if submitted == .cleanup {
-            openCleanup()
-            return
-        }
-        command = submitted
-        limit = 100
-        matches = []
-        total = 0
-        searching = true
-        searchID = UUID()
-    }
-
-    private func rescan() {
-        index = nil
-        checked = 0
-        progress = ""
-        scanError = nil
-        matches = []
-        total = 0
-        scanID = UUID()
-    }
-
-    @MainActor private func scan() async {
-        let generation = scanID
-        let worker = Task.detached(priority: .utility) {
-            var snapshot = MacIndex()
-            try snapshot.scan { count, path in
-                Task { @MainActor in
-                    if scanID == generation && index == nil {
-                        checked = count
-                        progress = path
-                    }
-                }
-            }
-            return snapshot
-        }
-        await withTaskCancellationHandler {
-            do {
-                let snapshot = try await worker.value
-                guard !Task.isCancelled, generation == scanID else { return }
-                index = snapshot
-                searchID = UUID()
-            } catch {
-                if !Task.isCancelled { scanError = "Scan stopped. \(error.localizedDescription)" }
-            }
-        } onCancel: { worker.cancel() }
-    }
-
-    @MainActor private func search() async {
-        guard let index else { return }
-        let query = command
-        let maximum = limit
-        let worker = Task.detached(priority: .userInitiated) { try index.matches(query, limit: maximum) }
-        await withTaskCancellationHandler {
-            if let batch = try? await worker.value, !Task.isCancelled {
-                matches = batch.items
-                total = batch.total
-                searching = false
-            }
-        } onCancel: { worker.cancel() }
-    }
-
-    @MainActor private func move(_ match: DiskMatch) {
-        guard let index else { return }
-        pending = nil
-        let url = match.url
-        if NSWorkspace.shared.runningApplications.contains(where: { $0.bundleURL?.path == url.path }) {
-            activity = "Skipped \(url.path). Quit the app first."
-            return
-        }
-        busy = true
-        activity = "Checking \(url.path) before moving it to Trash…"
-        Task {
-            activity = await Task.detached(priority: .userInitiated) {
-                do {
-                    try index.trash(match)
-                    return "Moved to Trash: \(url.path)"
-                } catch { return "Skipped \(url.path). \(error.localizedDescription)" }
-            }.value
-            busy = false
-            rescan()
-        }
+        if MacCommand(model.text) == .cleanup { openCleanup() }
+        else { model.submit() }
     }
 }
