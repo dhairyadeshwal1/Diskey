@@ -45,14 +45,13 @@ public struct MacIndex: Sendable {
     private let root: URL
     private let home: URL
     public private(set) var limits: [String] = []
-    public private(set) var cleanup = SystemReport()
     public var count: Int { entries.count }
 
     public init() {
         self.init(root: URL(fileURLWithPath: "/"), home: FileManager.default.homeDirectoryForCurrentUser)
     }
 
-    init(root: URL, home: URL) {
+    public init(root: URL, home: URL) {
         self.root = root
         self.home = home
     }
@@ -61,10 +60,7 @@ public struct MacIndex: Sendable {
         entries.removeAll()
         limits.removeAll()
         appNames.removeAll()
-        cleanup = SystemReport()
         try Task.checkCancellation()
-        let policy = SystemScan(home: home, sharedLibrary: URL(fileURLWithPath: "/Library"))
-        let rules = policy.cleanupPaths
         var devices = Set<dev_t>()
         var info = stat()
         guard lstat(root.path, &info) == 0 else { throw POSIXError(.EACCES) }
@@ -118,18 +114,10 @@ public struct MacIndex: Sendable {
                 entries[id].bytes = overflow ? Int64.max : total
                 if overflow || entries[index].incomplete { entries[id].incomplete = true }
             }
-            if let rule = rules[path], !entries[id].incomplete, entries[id].bytes > 0 {
-                let item = ScanItem(url: URL(fileURLWithPath: path), kind: .folder, bytes: entries[id].bytes,
-                                    isIncomplete: false, issue: nil, children: [])
-                if let candidate = policy.candidate(item, rule: rule, device: status.st_dev, inode: status.st_ino) {
-                    cleanup.candidates.append(candidate)
-                }
-            }
             return id
         }
 
         _ = try visit(root.path, name: root.lastPathComponent, parent: -1)
-        cleanup.candidates.sort { $0.item.bytes > $1.item.bytes }
         progress(count, root.path)
     }
 
@@ -176,6 +164,35 @@ public struct MacIndex: Sendable {
               !parts.contains(where: { $0.hasPrefix(".") || $0.lowercased().hasSuffix(".app") }) else { return false }
         let standardFolders = ["Desktop", "Documents", "Downloads", "Music", "Pictures", "Movies", "Public"]
         return parts.count > 1 || !standardFolders.contains(String(first))
+    }
+
+    public static func review(_ url: URL) throws -> (index: MacIndex, match: DiskMatch) {
+        try review(url, home: FileManager.default.homeDirectoryForCurrentUser)
+    }
+
+    static func review(_ url: URL, home: URL) throws -> (index: MacIndex, match: DiskMatch) {
+        let target = url
+        guard !target.pathComponents.contains(".."), !target.pathComponents.contains("."), target.path != "/" else { throw ReviewError() }
+        var index = MacIndex(root: URL(fileURLWithPath: "/"), home: home)
+        var path = URL(fileURLWithPath: "/")
+        let components = ["/"] + target.pathComponents.dropFirst()
+        for (position, component) in components.enumerated() {
+            try Task.checkCancellation()
+            if position > 0 { path.appendPathComponent(component) }
+            var status = stat()
+            guard lstat(path.path, &status) == 0, status.st_mode & S_IFMT != S_IFLNK else { throw ReviewError() }
+            index.entries.append(DiskEntry(name: component, parent: position - 1, device: status.st_dev,
+                inode: status.st_ino, changed: status.st_ctimespec, folder: status.st_mode & S_IFMT == S_IFDIR,
+                regular: status.st_mode & S_IFMT == S_IFREG, bytes: status.st_size))
+        }
+        let id = index.entries.count - 1
+        guard index.eligible(index.entries[id], url: target) else { throw ReviewError() }
+        let measured = try FolderScanner().scan(target, retainingLevels: 0, sameVolumeOnly: true)
+        guard !measured.isIncomplete else { throw ReviewError() }
+        index.entries[id].bytes = measured.bytes
+        let match = DiskMatch(id: id, url: target, bytes: measured.bytes, incomplete: false, canTrash: true)
+        try index.move(match) { _ in }
+        return (index, match)
     }
 
     public func trash(_ match: DiskMatch) throws {

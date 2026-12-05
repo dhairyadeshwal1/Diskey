@@ -2,9 +2,11 @@
 
 Diskey finds storage used by apps and development tools on your Mac and lets you review recognized cleanup candidates. All scanning takes place on your Mac.
 
+The Rust engine lives in [DiskeyEngine](DiskeyEngine/README.md). It powers Cleanup Review, including ownership checks, recoverable cache moves, and native Trash. DiskeyCore still provides storage exploration and file search.
+
 ## Run on your Mac
 
-Use macOS 13 or newer and Swift 5.9 or newer from Xcode or the Xcode Command Line Tools. If you need the Command Line Tools, run `xcode-select --install` in Terminal and finish the installation.
+Use macOS 13 or newer, a current stable Rust toolchain, and Swift 5.9 or newer from Xcode or the Xcode Command Line Tools. If you need the Command Line Tools, run `xcode-select --install` in Terminal and finish the installation.
 
 Open Terminal and run these commands if Diskey is in the iCloud Drive folder from this workspace:
 
@@ -26,13 +28,11 @@ Diskey performs these actions directly on the Mac. The review shows the paths it
 
 ## Other scans
 
-Type `clean up my mac`, choose **Find Cleanup Candidates** on the welcome screen, or choose **Review Cleanup** from whole-Mac search. Diskey goes directly to recognized cleanup paths and measures the contents of matching folders. **Delete All…** reviews every eligible folder. Choose **Move to Trash** or **Delete Permanently…** and confirm the irreversible action. Diskey checks the same cleanup locations again to refresh the results.
+Type `clean up my mac`, choose **Find Cleanup Candidates**, or choose **Review Cleanup** from storage exploration. The engine checks installed and registered applications, running apps and processes, cache layouts, and previous ownership observations. Scanning shows progress and reports inaccessible or incomplete locations. Possible leftovers and unknown activity remain review-only.
 
-Click **Scan System Data** to see cleanup candidates alongside measured storage for Simulator, app updaters, Spotify, and other known locations. Select **Scan other Library storage** to also check general caches, logs, app support, developer folders, and containers. The total in macOS Storage Settings can differ.
+Select recognized caches, choose **Review Selected**, and review the refreshed paths, sizes, and consequences. **Move to Recovery** rechecks activity and file identities, writes a recovery journal, and moves each eligible cache into private recovery storage. Open **Recovery** to restore an item or move it to macOS Trash. Restore never replaces an existing item. Recovery and Trash still occupy disk space; the engine does not permanently delete files.
 
-Use **Delete…** on an app storage row to review that folder and move it to Trash or permanently delete it. Diskey uses Xcode’s Simulator service to remove the shared cache. A removed item disappears from the results after Diskey verifies removal. macOS manages virtual memory. **Delete All…** applies to the recognized cleanup candidates.
-
-Cleanup covers Xcode DerivedData, Chrome and Brave profile web caches, VS Code’s cached extension installers and web and JavaScript caches, Spotify’s web and JavaScript caches, Homebrew downloads, npm downloads, pip’s HTTP and wheel caches, CocoaPods downloads, and the Swift Package Manager repository cache. Click **Review…** on a row or choose **Review Selected** for multiple folders. Diskey asks running apps to quit normally, then checks each selected folder again before removing it. Apps may ask you to save your work.
+**Scan System Data** provides storage inspection, with **Review Cleanup** opening the engine's cleanup review. **Scan other Library storage** includes general caches, logs, app support, developer folders, and containers. These measurements can differ from macOS Storage Settings.
 
 To explore another folder, click **Choose Folder to Scan** and select **Downloads** in the folder picker. Select a result to see its explanation and full path. Use the arrow on a folder row to open it, **Back** to return, and **Show in Finder** to reveal the selection. With the list focused, use the arrow keys to select a row and Return to open a selected folder.
 
@@ -40,12 +40,13 @@ Diskey adds up file lengths. An incomplete total includes only the data Diskey c
 
 ## Permanently delete items from Trash
 
-Open **Review Trash** from the welcome screen or cleanup results. Find the item in your home Trash, choose **Delete Permanently…**, then check the path and confirm. This action can’t be undone. If macOS blocks access to Trash, the cleanup review can still permanently delete eligible caches directly from their original locations.
+Open **Review Trash** from the welcome screen or cleanup results. Find the item in your home Trash, choose **Delete Permanently…**, then check the path and confirm. This action can’t be undone.
 
 ## Run scanner tests
 
 ```sh
+cargo test --workspace --locked
 swift test --disable-sandbox --jobs 2
 ```
 
-`Sources/DiskeyCore` contains the scanner and recognition rules. `Sources/Diskey` contains the SwiftUI interface and the macOS folder picker and Finder integration.
+`DiskeyEngine` contains the Rust cleanup engine. `Sources/DiskeyNativeBridge` supplies macOS app, signing, process, and Trash APIs. `Sources/DiskeyCore` contains storage exploration and the engine session client. `Sources/Diskey` contains the SwiftUI interface and the macOS folder picker and Finder integration.

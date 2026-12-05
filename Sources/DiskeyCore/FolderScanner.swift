@@ -40,12 +40,12 @@ public struct FolderScanner {
             .resolvingSymlinksInPath()
             .appendingPathComponent(folder.lastPathComponent, isDirectory: false)
 
-        var parentInfo = stat()
-        if sameVolumeOnly, lstat(root.deletingLastPathComponent().path, &parentInfo) != 0 {
+        var rootInfo = stat()
+        if sameVolumeOnly, lstat(root.path, &rootInfo) != 0 {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
         let result = try visit(root, levels: retainingLevels, allocatedSize: allocatedSize,
-                               device: sameVolumeOnly ? parentInfo.st_dev : nil) {
+                               device: sameVolumeOnly ? rootInfo.st_dev : nil) {
             count += 1
             if lastUpdate.duration(to: clock.now) >= .milliseconds(100) {
                 onProgress(count)

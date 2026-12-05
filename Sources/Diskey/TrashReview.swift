@@ -1,7 +1,10 @@
+import AppKit
 import DiskeyCore
 import SwiftUI
 
 struct TrashReview: View {
+    var embedded = false
+    var didMutate: ([String]) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
     @State private var items: [Trash.Item] = []
     @State private var loadError: String?
@@ -12,29 +15,31 @@ struct TrashReview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Review Trash").font(.title2.bold())
-                Spacer()
+            PageHeading(title: "Trash", subtitle: "One last look before you let go.") {
                 Button("Refresh") { reload() }.disabled(busy)
-                Button("Done") { dismiss() }.disabled(busy)
+                if !embedded { Button("Done") { dismiss() }.disabled(busy) }
             }
+            Text("Deleting an item here is permanent and cannot be undone.")
+                .font(.callout).foregroundStyle(.secondary)
             if let notice { Text(notice).textSelection(.enabled) }
             if busy {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let loadError {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(loadError)
-                    Text("For verified caches, use Delete Permanently from the cleanup review to remove them directly in Diskey.")
-                        .foregroundStyle(.secondary)
+                VStack(spacing: 0) {
+                    QuietState(symbol: "lock", title: "Trash isn’t available", detail: "Diskey couldn’t read your Trash. You can review it in Finder, or check the details below.")
+                    Button("Open Trash in Finder") {
+                        NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".Trash"))
+                    }.controlSize(.large).padding(.bottom, 32)
+                    DisclosureGroup("Details") {
+                        Text(loadError).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
                 }
-                .frame(maxHeight: .infinity, alignment: .top)
             } else if items.isEmpty {
-                Text("Your home Trash is empty.")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                QuietState(symbol: "trash", title: "Your Trash is empty", detail: "Items you move to Trash will appear here for a final review.")
             } else {
                 List(items) { item in
                     HStack {
+                        Image(systemName: "doc").foregroundStyle(.secondary)
                         Text(item.url.lastPathComponent)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -49,8 +54,8 @@ struct TrashReview: View {
                 }
             }
         }
-        .padding()
-        .frame(width: 620, height: 420)
+        .padding(28)
+        .frame(minWidth: 600, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
         .interactiveDismissDisabled(busy)
         .onAppear { reload() }
         .alert("Permanently delete this item?", isPresented: $confirming, presenting: pending) { item in
@@ -86,6 +91,7 @@ struct TrashReview: View {
                 items = []
                 loadError = "Diskey couldn’t read your home Trash. \(error.localizedDescription)"
             }
+            if let item { didMutate([item.url.path]) }
             notice = result
             busy = false
         }
