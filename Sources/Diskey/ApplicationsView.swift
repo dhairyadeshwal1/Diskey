@@ -39,19 +39,31 @@ struct ApplicationsView: View {
         VStack(spacing: 0) {
             TextField("Search applications", text: $model.query).textFieldStyle(.roundedBorder).padding(12)
             List(selection: Binding(get: { model.focused }, set: { if let path = $0 { model.inspect(path) } })) {
-                ForEach(model.filteredApps) { app in
-                    HStack(spacing: 10) {
-                        FileIcon(url: URL(fileURLWithPath: app.path), size: 32)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(app.name).lineLimit(1)
-                            Text(app.protected ? "Protected application" : URL(fileURLWithPath: app.path).deletingLastPathComponent().path)
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                        }
-                    }.padding(.vertical, 4).tag(app.path)
+                let removable = model.filteredApps.filter { !$0.protected }
+                let builtIn = model.filteredApps.filter(\.protected)
+                if !removable.isEmpty {
+                    Section("Your Apps") { ForEach(removable) { applicationRow($0) } }
+                }
+                if !builtIn.isEmpty {
+                    Section("Built into macOS") { ForEach(builtIn) { applicationRow($0) } }
                 }
             }.listStyle(.inset).disabled(model.busy != nil)
             Text("\(model.filteredApps.count) applications").font(.caption).foregroundStyle(.secondary).padding(12)
         }
+    }
+
+    private func applicationRow(_ app: EngineApplication) -> some View {
+        HStack(spacing: 10) {
+            FileIcon(url: URL(fileURLWithPath: app.path), size: 32)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(app.name).lineLimit(1)
+                Text(app.protected ? "Can’t be removed" : URL(fileURLWithPath: app.path).deletingLastPathComponent().path)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+        }
+        .padding(.vertical, 4)
+        .opacity(app.protected ? 0.6 : 1)
+        .tag(app.path)
     }
 
     @ViewBuilder private var detail: some View {

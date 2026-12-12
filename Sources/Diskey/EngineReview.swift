@@ -37,6 +37,8 @@ final class EngineReviewModel: ObservableObject {
     @Published private(set) var scannedAt: Date?
     @Published private(set) var stale = false
     var didMutate: (([String]) -> Void)?
+    var didStore: ((EngineReport?, Date?) -> Void)?
+    private var refreshOnReturn = false
 
     init(coordinator: ScanCoordinator, makeClient: ((@escaping @Sendable (EngineProgress) -> Void) -> any EngineServing)? = nil) {
         self.coordinator = coordinator
@@ -50,13 +52,38 @@ final class EngineReviewModel: ObservableObject {
         }
     }
 
-    func ensure() { if !attempted { start() } }
+    func ensure() {
+        if !attempted { start() }
+        else if refreshOnReturn, busy == nil, receipt == nil { rescan() }
+    }
     func invalidate(clear: Bool = false) {
         if scanning { stop() }
         stale = true
         selected = []
         dismissReview()
         if clear { report = nil }
+        didStore?(nil, nil)
+    }
+
+    // Another tool changed files this report covers: keep it visible but unusable, and rescan on return.
+    func filesChanged(_ paths: [String]) {
+        guard report != nil || scanning else { return }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let covered = [home + "/Library", home + "/Applications", "/Applications", "/Library"] + (report?.candidates.map(\.path) ?? [])
+        guard paths.contains(where: { path in covered.contains { PathScope.overlaps($0, path) } }) else { return }
+        invalidate()
+        refreshOnReturn = true
+    }
+
+    // A report saved by an earlier launch is shown for reference only. Selecting and removing stay
+    // disabled until this launch's engine session produces its own report.
+    @discardableResult
+    func restore(_ report: EngineReport, scannedAt: Date) -> Bool {
+        guard !attempted, self.report == nil, busy == nil else { return false }
+        self.report = report
+        self.scannedAt = scannedAt
+        stale = true
+        return true
     }
     func dismissReview() {
         confirmation = UUID()
@@ -67,6 +94,7 @@ final class EngineReviewModel: ObservableObject {
     func start() {
         stop()
         attempted = true
+        refreshOnReturn = false
         scanning = true
         error = nil
         let generation = UUID()
@@ -87,6 +115,7 @@ final class EngineReviewModel: ObservableObject {
                 connected = true
                 stale = false
                 scannedAt = Date()
+                didStore?(report, scannedAt)
             } catch {
                 guard self.generation == generation else { return }
                 self.error = error.localizedDescription
@@ -113,6 +142,7 @@ final class EngineReviewModel: ObservableObject {
             self.receipt = response.receipt
             self.selected = []
             self.report = nil
+            self.didStore?(nil, nil)
             self.didMutate?(response.receipt?.items.map(\.original) ?? [])
         }
     }
@@ -120,6 +150,7 @@ final class EngineReviewModel: ObservableObject {
     func rescan() {
         guard busy == nil else { return }
         selected = []; receipt = nil; error = nil
+        refreshOnReturn = false
         if !connected { start() }
         else {
             stale = true
@@ -127,6 +158,7 @@ final class EngineReviewModel: ObservableObject {
                 self.report = $0.report
                 self.scannedAt = Date()
                 self.stale = false
+                self.didStore?(self.report, self.scannedAt)
             }
         }
     }
@@ -205,7 +237,7 @@ struct EngineReview: View {
                     .disabled(model.busy != nil).help("Scan again").accessibilityLabel("Scan again")
             }
             if let date = model.scannedAt {
-                Text("Last scanned \(date.formatted(date: .omitted, time: .standard))\(model.stale ? " · Refresh before cleanup" : "")")
+                Text("\(scannedLabel(date))\(model.stale ? (model.busy != nil ? " · Updating" : " · Refresh before cleanup") : "")")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let busy = model.busy {
@@ -298,6 +330,12 @@ struct EngineReview: View {
                 Text("Caches").tag("caches")
                 Text("Leftovers").tag("leftovers")
             }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 310)
+            let safe = Set(report.candidates.filter(\.canQuarantine).map(\.id))
+            Button(safe.isSubset(of: model.selected) ? "Deselect All" : "Select Safe Items") {
+                model.selected = safe.isSubset(of: model.selected) ? [] : safe
+            }
+            .disabled(safe.isEmpty || model.stale || model.busy != nil || report.budgetExhausted || report.cancelled)
+            .help("Selects every cache that its app can rebuild and isn’t in use right now.")
             Spacer(minLength: 0)
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -356,7 +394,7 @@ struct EngineReview: View {
         Divider()
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.selected.isEmpty ? "Nothing selected" : "\(model.selected.count) item\(model.selected.count == 1 ? "" : "s") selected").fontWeight(.medium)
+                Text(model.selected.isEmpty ? "Nothing selected" : "\(model.selected.count) item\(model.selected.count == 1 ? "" : "s") selected · \(bytes(report.candidates.filter { model.selected.contains($0.id) }.reduce(UInt64(0)) { $0.addingReportingOverflow($1.measurement.logicalBytes).partialValue }))").fontWeight(.medium)
                 let hidden = model.selected.subtracting(Set(visible.map(\.id))).count
                 Text(hidden > 0 ? "\(hidden) selected item\(hidden == 1 ? " is" : "s are") hidden by your filters." : "File sizes aren’t guaranteed recovered space.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -379,7 +417,7 @@ struct EngineReview: View {
             Image(systemName: candidate.kind == "possible_app_leftover" ? "app.dashed" : "folder")
                 .foregroundStyle(Color.accentColor).font(.title3).frame(width: 24)
             VStack(alignment: .leading, spacing: 5) {
-                Text(URL(fileURLWithPath: candidate.path).lastPathComponent).fontWeight(.medium).lineLimit(1)
+                Text(candidate.headline).fontWeight(.medium).lineLimit(1)
                 Text(candidate.path.replacingOccurrences(of: NSHomeDirectory() + "/", with: "~/"))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 Text(status(candidate)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -393,7 +431,7 @@ struct EngineReview: View {
         VStack(alignment: .leading, spacing: 18) {
             Image(systemName: candidate.kind == "possible_app_leftover" ? "app.dashed" : "folder")
                 .font(.system(size: 32, weight: .light)).foregroundStyle(Color.accentColor)
-            Text(URL(fileURLWithPath: candidate.path).lastPathComponent).font(.title3.weight(.semibold)).textSelection(.enabled)
+            Text(candidate.headline).font(.title3.weight(.semibold)).textSelection(.enabled)
             Text(status(candidate)).font(.callout).foregroundStyle(.secondary)
             Divider()
             VStack(alignment: .leading, spacing: 6) {

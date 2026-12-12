@@ -30,6 +30,15 @@ final class FileSearchModel: ObservableObject {
     private var limit = 100
     private var removedPaths = Set<String>()
     var didMutate: (([String]) -> Void)?
+    var currentEventID: () -> UInt64 = { 0 }
+    var scopeChanged: (() -> Void)?
+    var restoreSaved: ((URL, @escaping () -> Void) -> Void)?
+    private(set) var ledger = ChangeLedger()
+    private(set) var awaitingHistory = false
+    private var resumeWanted = false
+    private var refreshOnResume = false
+    private var checkpoint = 0
+    private var committing: UInt64?
 
     init(coordinator: ScanCoordinator, service: FileSearching? = nil,
          scan: RetainedScan<URL, MacIndex>.Operation? = nil) {
@@ -43,7 +52,65 @@ final class FileSearchModel: ObservableObject {
             }
         })
         deep.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &subscriptions)
-        deep.didFinish = { [weak self] _ in self?.removedPaths = []; self?.submit() }
+        deep.willStart = { [weak self] scopeChanged in
+            guard let self else { return }
+            if scopeChanged { self.ledger = ChangeLedger(); self.awaitingHistory = false }
+            self.refreshOnResume = false
+            self.checkpoint = self.ledger.checkpoint
+            self.committing = self.currentEventID()
+            if scopeChanged { Task { @MainActor [weak self] in self?.scopeChanged?() } }
+        }
+        deep.didFinish = { [weak self] _ in
+            guard let self else { return }
+            self.ledger.settle(through: self.checkpoint, watermark: self.committing)
+            self.removedPaths = []
+            self.submit()
+        }
+    }
+
+    // Rescans a restored folder index when the disk changed after it was saved.
+    func resume() {
+        guard direct, let scope = deep.scope, deep.value != nil, !deep.scanning else { return }
+        if awaitingHistory { resumeWanted = true; return }
+        if refreshOnResume { deep.refresh(scope) }
+    }
+
+    func record(_ changes: [FileChange]) {
+        guard let scope = deep.scope, deep.value != nil || deep.scanning else { return }
+        var affected = false
+        for change in changes where ledger.record(change, scope: scope.path) { affected = true }
+        if affected, !awaitingHistory { deep.markStale() }
+    }
+
+    func historyDone() {
+        guard awaitingHistory else { return }
+        awaitingHistory = false
+        if !ledger.isEmpty { refreshOnResume = true; deep.markStale() }
+        retry()
+    }
+
+    func historyUnreliable() {
+        guard deep.value != nil else { return }
+        awaitingHistory = false
+        refreshOnResume = true
+        deep.markStale()
+        retry()
+    }
+
+    private func retry() {
+        guard resumeWanted else { return }
+        resumeWanted = false
+        resume()
+    }
+
+    @discardableResult
+    func restore(_ index: MacIndex, scope: URL, scannedAt: Date, eventID: UInt64?, trusted: Bool) -> Bool {
+        let replayable = trusted && eventID != nil
+        guard deep.restore(scope: scope, value: index, scannedAt: scannedAt, stale: !replayable, attempted: true) else { return false }
+        ledger = ChangeLedger(watermark: eventID)
+        awaitingHistory = replayable
+        refreshOnResume = !replayable
+        return true
     }
 
     func queryChanged() { cancelReview(); scrollOffset = 0; limit = 100; search(debounce: true) }
@@ -118,7 +185,19 @@ final class FileSearchModel: ObservableObject {
     func useFolder(_ url: URL) {
         cancelReview()
         direct = true
-        deep.ensure(url.standardizedFileURL)
+        let folder = url.standardizedFileURL
+        if deep.scope == nil, let restoreSaved {
+            self.restoreSaved = nil
+            restoreSaved(folder) { [weak self] in self?.open(folder) }
+        } else {
+            open(folder)
+        }
+    }
+
+    private func open(_ folder: URL) {
+        guard direct else { return }
+        deep.ensure(folder)
+        resume()
         submit()
     }
 
@@ -129,18 +208,34 @@ final class FileSearchModel: ObservableObject {
         else { submit() }
     }
 
+    // An empty list means the change is unknown, so nothing retained can be trusted.
     func invalidate(paths: [String]) {
-        queryID = UUID()
-        queryTask?.cancel()
-        service.stop()
-        searching = false
-        if paths.isEmpty { items = []; total = 0 }
-        removedPaths.formUnion(paths)
+        guard !paths.isEmpty else {
+            queryID = UUID()
+            queryTask?.cancel()
+            service.stop()
+            searching = false
+            items = []; total = 0
+            selection = nil
+            deep.invalidate(discard: true)
+            ledger = ChangeLedger()
+            awaitingHistory = false
+            refreshOnResume = false
+            cancelReview()
+            notice = "Files changed. Refresh to update these results and measurements."
+            return
+        }
+        for path in paths {
+            if FileManager.default.fileExists(atPath: path) { removedPaths.remove(path) } else { removedPaths.insert(path) }
+        }
+        let shown = items.count
         items.removeAll { isRemoved($0.url.path) }
-        selection = nil
-        deep.invalidate(discard: paths.isEmpty)
-        cancelReview()
-        notice = "Files changed. Refresh to update these results and measurements."
+        if let selection, !items.contains(where: { $0.id == selection }) { self.selection = nil }
+        var affected = items.count != shown
+        if let scope = deep.scope, deep.value != nil || deep.scanning {
+            for path in paths where ledger.mark(path, recursive: true, scope: scope.path) { affected = true; deep.markStale() }
+        }
+        if affected { notice = "Files changed. Refresh to update these results and measurements." }
     }
 
     private func isRemoved(_ path: String) -> Bool {

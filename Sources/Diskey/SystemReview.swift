@@ -20,6 +20,21 @@ final class StorageReviewModel: RetainedScan<Bool, EngineStorageReport> {
             return try await client.inspectStorage(sharedLibrary: URL(fileURLWithPath: "/Library"), virtualMemory: URL(fileURLWithPath: "/System/Volumes/VM"), includeOtherStorage: includeOtherStorage)
         })
     }
+
+    func isAffected(by paths: [String]) -> Bool {
+        guard let report else { return scanning }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let measured = [home + "/Library", "/Library", "/System/Volumes/VM"]
+            + report.caches.map(\.path) + report.storageDetails.map(\.path) + report.findings.map(\.path)
+        return paths.contains { path in measured.contains { PathScope.overlaps($0, path) } }
+    }
+
+    @discardableResult
+    func restore(_ report: EngineStorageReport, includeOtherStorage: Bool, scannedAt: Date) -> Bool {
+        guard restore(scope: includeOtherStorage, value: report, scannedAt: scannedAt, stale: true, attempted: false) else { return false }
+        self.includeOtherStorage = includeOtherStorage
+        return true
+    }
 }
 
 struct SystemReview: View {
@@ -46,7 +61,7 @@ struct SystemReview: View {
                 }
             }
             if let date = model.scannedAt {
-                Text("Last scanned \(date.formatted(date: .omitted, time: .standard))\(model.stale ? " · Needs refresh" : "")")
+                Text("\(scannedLabel(date))\(model.stale ? (model.scanning ? " · Updating" : " · Needs refresh") : "")")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if model.cancelled { Text("Inspection canceled. Previous results, if any, are retained.").font(.callout) }
@@ -60,14 +75,16 @@ struct SystemReview: View {
                     Section("Known cache locations · file lengths") {
                         if report.caches.isEmpty { Text("No recognized cache locations found.") }
                         ForEach(report.caches) { candidate in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Text(candidate.explanation).fontWeight(.medium)
-                                    Spacer()
-                                    Text(size(candidate.measurement.logicalBytes)).monospacedDigit()
+                            HStack(spacing: 12) {
+                                FileIcon(url: URL(fileURLWithPath: candidate.path), size: 28)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(candidate.headline).fontWeight(.medium)
+                                    if let more = candidate.remainder { Text(more).font(.callout).foregroundStyle(.secondary) }
+                                    Text(candidate.path).font(.caption).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle).help(candidate.path)
+                                    if !candidate.measurement.complete { Text("Incomplete measurement").font(.caption).foregroundStyle(.secondary) }
                                 }
-                                Text(candidate.path).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(candidate.path)
-                                if !candidate.measurement.complete { Text("Incomplete measurement").font(.caption).foregroundStyle(.secondary) }
+                                Spacer()
+                                Text(size(candidate.measurement.logicalBytes)).monospacedDigit()
                             }.padding(.vertical, 4)
                         }
                     }
@@ -108,7 +125,7 @@ struct SystemReview: View {
 
     private func storageRow(_ item: EngineStorageItem) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: "externaldrive").foregroundStyle(Color.accentColor).font(.title2).frame(width: 30)
+            FileIcon(url: URL(fileURLWithPath: item.path), size: 28)
             VStack(alignment: .leading, spacing: 5) {
                 Text(item.name).fontWeight(.medium)
                 Text(item.description).font(.callout).foregroundStyle(.secondary)

@@ -29,14 +29,24 @@ fi
 swift build --disable-sandbox --jobs 2 "$@"
 CARGO_HOME="${CARGO_HOME:-$PWD/.cargo-cache}" cargo build --release --locked --bin diskey-engine
 binary_dir="$(swift build --disable-sandbox --show-bin-path "$@")"
-# Stage the launchable bundle outside iCloud Drive so it stays locally signed.
-app="$(getconf DARWIN_USER_TEMP_DIR)Diskey-local/Diskey.app"
+# Stage the bundle outside iCloud Drive, in a stable folder: System Settings does not keep
+# privacy grants such as Full Disk Access for apps inside the temporary directory.
+app="${DISKEY_APP_DIR:-$HOME/Applications}/Diskey.app"
 mkdir -p "$app/Contents/MacOS"
 cp -X "$binary_dir/Diskey" "$app/Contents/MacOS/Diskey"
 cp -X "$binary_dir/DiskeyNativeBridge" "$app/Contents/MacOS/DiskeyNativeBridge"
 cp -X target/release/diskey-engine "$app/Contents/MacOS/diskey-engine"
 cp -X Diskey-Info.plist "$app/Contents/Info.plist"
-codesign --force --sign - "$app/Contents/MacOS/DiskeyNativeBridge"
-codesign --force --sign - "$app/Contents/MacOS/diskey-engine"
-codesign --force --sign - "$app"
+# macOS ties privacy permissions to the signing identity; ad hoc signatures change with every build.
+identity="${DISKEY_SIGN_IDENTITY:-}"
+if [ -z "$identity" ]; then
+    identity=$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -n 1)
+fi
+if [ -z "$identity" ]; then
+    identity=-
+    echo 'No signing certificate found; using an ad hoc signature. Privacy permissions will reset on each build.' >&2
+fi
+codesign --force --sign "$identity" "$app/Contents/MacOS/DiskeyNativeBridge"
+codesign --force --sign "$identity" "$app/Contents/MacOS/diskey-engine"
+codesign --force --sign "$identity" "$app"
 open "$app"

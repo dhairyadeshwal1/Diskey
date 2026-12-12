@@ -8,6 +8,7 @@ struct TrashReview: View {
     @Environment(\.dismiss) private var dismiss
     @State private var items: [Trash.Item] = []
     @State private var loadError: String?
+    @State private var denied = false
     @State private var notice: String?
     @State private var pending: Trash.Item?
     @State private var confirming = false
@@ -26,10 +27,20 @@ struct TrashReview: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let loadError {
                 VStack(spacing: 0) {
-                    QuietState(symbol: "lock", title: "Trash isn’t available", detail: "Diskey couldn’t read your Trash. You can review it in Finder, or check the details below.")
-                    Button("Open Trash in Finder") {
-                        NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".Trash"))
-                    }.controlSize(.large).padding(.bottom, 32)
+                    if denied {
+                        QuietState(symbol: "lock.shield", title: "Allow Diskey to see your Trash", detail: "macOS keeps the Trash private. In Privacy & Security, open Full Disk Access, add Diskey and turn it on, then reopen Diskey.")
+                        HStack(spacing: 12) {
+                            Button("Open Privacy Settings") {
+                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(url) }
+                            }.buttonStyle(.borderedProminent)
+                            Button("Show Diskey in Finder") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
+                                .help("Drag Diskey from this Finder window into the Full Disk Access list.")
+                            Button("Open Trash in Finder") { openTrash() }
+                        }.controlSize(.large).padding(.bottom, 32)
+                    } else {
+                        QuietState(symbol: "lock", title: "Trash isn’t available", detail: "Diskey couldn’t read your Trash. You can review it in Finder, or check the details below.")
+                        Button("Open Trash in Finder") { openTrash() }.controlSize(.large).padding(.bottom, 32)
+                    }
                     DisclosureGroup("Details") {
                         Text(loadError).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                     }
@@ -66,6 +77,10 @@ struct TrashReview: View {
         }
     }
 
+    private func openTrash() {
+        NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".Trash"))
+    }
+
     @MainActor private func reload(deleting item: Trash.Item? = nil) {
         pending = nil
         busy = true
@@ -87,9 +102,13 @@ struct TrashReview: View {
             case .success(let current):
                 items = current
                 loadError = nil
+                denied = false
             case .failure(let error):
                 items = []
                 loadError = "Diskey couldn’t read your home Trash. \(error.localizedDescription)"
+                let failure = error as NSError
+                denied = (failure.domain == NSCocoaErrorDomain && failure.code == NSFileReadNoPermissionError)
+                    || (failure.domain == NSPOSIXErrorDomain && [Int(EPERM), Int(EACCES)].contains(failure.code))
             }
             if let item { didMutate([item.url.path]) }
             notice = result

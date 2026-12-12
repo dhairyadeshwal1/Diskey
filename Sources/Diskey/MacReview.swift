@@ -42,7 +42,7 @@ struct MacReview: View {
             }
             if model.direct {
                 if let date = model.deep.scannedAt {
-                    Text("Last scanned \(date.formatted(date: .omitted, time: .standard)) · File lengths\(model.deep.stale ? " · Needs refresh" : "")")
+                    Text("\(scannedLabel(date)) · File lengths\(model.deep.stale ? (model.deep.scanning ? " · Updating" : " · Needs refresh") : "")")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if model.deep.cancelled { Text("Scan canceled. Any previous results are from the earlier scan.").font(.caption) }
@@ -86,6 +86,7 @@ struct MacReview: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(28)
+        .onAppear { model.resume() }
         .onDisappear { model.cancelReview() }
         .sheet(isPresented: $limitsOpen) {
             VStack(alignment: .leading) {

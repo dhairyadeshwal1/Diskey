@@ -1,6 +1,6 @@
 import Foundation
 
-public struct EngineApplication: Decodable, Identifiable {
+public struct EngineApplication: Codable, Identifiable {
     public var id: String { path }
     public let path: String
     public let name: String
@@ -8,7 +8,7 @@ public struct EngineApplication: Decodable, Identifiable {
     public let protected: Bool
 }
 
-public struct EngineApplicationList: Decodable {
+public struct EngineApplicationList: Codable {
     public let apps: [EngineApplication]
     public let issues: [String]
 }

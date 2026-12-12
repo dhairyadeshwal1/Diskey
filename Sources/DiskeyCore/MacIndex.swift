@@ -224,3 +224,54 @@ public struct MacIndex: Sendable {
         var errorDescription: String? { "The item changed, moved, or is protected. Scan again before reviewing it." }
     }
 }
+
+extension MacIndex {
+    public static let snapshotLimit = 4_000_000
+    public var scope: URL { root }
+
+    public func snapshot() throws -> Data {
+        guard entries.count <= Self.snapshotLimit else { throw SnapshotError.tooLarge }
+        var writer = ByteWriter()
+        writer.text(root.path)
+        writer.text(home.path)
+        writer.number(UInt64(limits.count))
+        for limit in limits { writer.text(limit) }
+        writer.number(UInt64(entries.count))
+        for entry in entries {
+            writer.text(entry.name)
+            writer.number(UInt64(entry.parent + 1))
+            writer.byte((entry.folder ? 1 : 0) | (entry.regular ? 2 : 0) | (entry.incomplete ? 4 : 0))
+            writer.number(UInt64(max(0, entry.bytes)))
+        }
+        writer.number(UInt64(appNames.count))
+        for (id, name) in appNames {
+            writer.number(UInt64(id))
+            writer.text(name)
+        }
+        return Data(writer.bytes)
+    }
+
+    // File identities are not saved, so a restored index can list matches but `move` always rejects them.
+    public init(snapshot: Data) throws {
+        var reader = ByteReader(snapshot)
+        self.init(root: URL(fileURLWithPath: try reader.text()), home: URL(fileURLWithPath: try reader.text()))
+        for _ in 0..<(try reader.count()) { limits.append(try reader.text()) }
+        let total = try reader.count()
+        entries.reserveCapacity(total)
+        for id in 0..<total {
+            let name = try reader.text()
+            let parent = Int(clamping: try reader.number()) - 1
+            guard parent < id else { throw SnapshotError.damaged }
+            let flags = try reader.byte()
+            entries.append(DiskEntry(name: name, parent: parent, device: 0, inode: 0, changed: timespec(),
+                                     folder: flags & 1 != 0, regular: flags & 2 != 0,
+                                     bytes: Int64(clamping: try reader.number()), incomplete: flags & 4 != 0))
+        }
+        for _ in 0..<(try reader.count()) {
+            let id = Int(clamping: try reader.number())
+            guard entries.indices.contains(id) else { throw SnapshotError.damaged }
+            appNames[id] = try reader.text()
+        }
+        guard reader.remaining == 0 else { throw SnapshotError.damaged }
+    }
+}

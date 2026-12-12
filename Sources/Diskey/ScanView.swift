@@ -22,7 +22,7 @@ struct ScanView: View {
                 }.padding(.horizontal, 28)
             }
             if let date = model.scannedAt {
-                Text("Last scanned \(date.formatted(date: .omitted, time: .standard))\(model.stale ? " · Needs refresh" : "")")
+                Text("\(scannedLabel(date))\(model.stale ? (model.scanning ? " · Updating" : " · Needs refresh") : "")")
                     .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 28)
             }
             if let error = model.error { Text(error).padding(.horizontal, 28) }
@@ -37,6 +37,7 @@ struct ScanView: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .onAppear { model.resume() }
     }
 
     private func results(for folder: ScanItem) -> some View {
@@ -87,7 +88,7 @@ struct ScanView: View {
                             .frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         List(folder.children, selection: $model.selection) { item in
-                            row(item).tag(item.id)
+                            row(item, share: folder.bytes > 0 ? Double(item.bytes) / Double(folder.bytes) : 0).tag(item.id)
                         }
                         .listStyle(.inset)
                         .background(RememberScroll(offset: Binding(get: { model.scrollOffsets[folder.url] ?? 0 }, set: { model.scrollOffsets[folder.url] = $0 })))
@@ -103,21 +104,25 @@ struct ScanView: View {
         }
     }
 
-    private func row(_ item: ScanItem) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon(item.kind))
-                .foregroundStyle(item.kind == .folder ? Color.accentColor : .secondary)
-                .frame(width: 22)
-                .accessibilityHidden(true)
+    private func row(_ item: ScanItem, share: Double) -> some View {
+        HStack(spacing: 10) {
+            FileIcon(url: item.url, size: 20)
             Text(item.name)
                 .padding(.vertical, 5)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(item.name)
             Spacer(minLength: 8)
-            Text(sizeLabel(item))
+            if item.isIncomplete {
+                Image(systemName: "exclamationmark.triangle").font(.caption).foregroundStyle(.secondary)
+                    .help("Some contents couldn’t be measured, so this size is a minimum.")
+                    .accessibilityLabel("Incomplete size")
+            }
+            Text(sizeLabel(item, flagged: false))
                 .monospacedDigit()
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
+            ShareBar(fraction: share).frame(width: 72)
             if item.kind == .folder {
                 Button {
                     model.open(item)
@@ -185,20 +190,11 @@ struct ScanView: View {
         return "This folder is empty."
     }
 
-    private func sizeLabel(_ item: ScanItem) -> String {
+    private func sizeLabel(_ item: ScanItem, flagged: Bool = true) -> String {
         if item.kind == .symbolicLink { return "Link skipped" }
         if item.kind == .other && !item.isIncomplete { return "Not counted" }
         let size = item.bytes == 0 ? "0 bytes" :
             ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .decimal)
-        return item.isIncomplete ? "\(size) · Incomplete" : size
-    }
-
-    private func icon(_ kind: ScanItem.Kind) -> String {
-        switch kind {
-        case .folder: return "folder"
-        case .file: return "doc"
-        case .symbolicLink: return "link"
-        case .other: return "questionmark.square"
-        }
+        return item.isIncomplete && flagged ? "\(size) · Incomplete" : size
     }
 }

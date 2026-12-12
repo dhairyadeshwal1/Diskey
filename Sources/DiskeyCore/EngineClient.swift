@@ -1,6 +1,6 @@
 import Foundation
 
-public struct EngineCandidate: Decodable, Identifiable {
+public struct EngineCandidate: Codable, Identifiable {
     public var id: String { path }
     public let path: String
     public let kind: String
@@ -12,15 +12,15 @@ public struct EngineCandidate: Decodable, Identifiable {
     public var canQuarantine: Bool { kind == "recognized_cache" && risk == "rebuildable" && measurement.complete && activity == "idle" }
 }
 
-public struct EngineMeasurement: Decodable {
+public struct EngineMeasurement: Codable {
     public let logicalBytes: UInt64
     public let allocatedBytes: UInt64
     public let complete: Bool
 }
 
-public struct EngineIssue: Decodable { public let path: String; public let detail: String }
-public struct EngineInventory: Decodable { public let readable: Bool }
-public struct EngineReport: Decodable {
+public struct EngineIssue: Codable { public let path: String; public let detail: String }
+public struct EngineInventory: Codable { public let readable: Bool }
+public struct EngineReport: Codable {
     public let inventory: EngineInventory?
     public let candidates: [EngineCandidate]
     public let issues: [EngineIssue]
@@ -30,7 +30,7 @@ public struct EngineReport: Decodable {
     public let sizingNote: String
 }
 
-public struct EngineStorageItem: Decodable, Identifiable {
+public struct EngineStorageItem: Codable, Identifiable {
     public var id: String { path }
     public let path: String
     public let name: String
@@ -38,7 +38,7 @@ public struct EngineStorageItem: Decodable, Identifiable {
     public let measurement: EngineMeasurement
 }
 
-public struct EngineStorageReport: Decodable {
+public struct EngineStorageReport: Codable {
     public let schemaVersion: Int
     public let readOnly: Bool
     public let caches: [EngineCandidate]

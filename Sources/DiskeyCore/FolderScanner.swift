@@ -100,12 +100,7 @@ public struct FolderScanner {
                     isIncomplete = isIncomplete || child.isIncomplete || overflow
                 }
                 try Task.checkCancellation()
-                children.sort { left, right in
-                    if left.bytes != right.bytes { return left.bytes > right.bytes }
-                    let comparison = left.name.localizedStandardCompare(right.name)
-                    if comparison != .orderedSame { return comparison == .orderedAscending }
-                    return left.name < right.name
-                }
+                children.sort(by: Self.largestFirst)
                 return ScanItem(url: url, kind: kind, bytes: bytes,
                                 isIncomplete: isIncomplete, issue: nil, children: children)
             }
@@ -143,5 +138,132 @@ public struct FolderScanner {
 
     private func unreadable(_ url: URL, kind: ScanItem.Kind, issue: String) -> ScanItem {
         ScanItem(url: url, kind: kind, bytes: 0, isIncomplete: true, issue: issue, children: [])
+    }
+
+    private static func largestFirst(_ left: ScanItem, _ right: ScanItem) -> Bool {
+        if left.bytes != right.bytes { return left.bytes > right.bytes }
+        let comparison = left.name.localizedStandardCompare(right.name)
+        if comparison != .orderedSame { return comparison == .orderedAscending }
+        return left.name < right.name
+    }
+}
+
+public struct ScanChange: Sendable, Hashable {
+    public let path: String
+    public let recursive: Bool
+
+    public init(path: String, recursive: Bool) {
+        self.path = path
+        self.recursive = recursive
+    }
+}
+
+private final class ChangedPaths {
+    var children: [String: ChangedPaths] = [:]
+    var entries = false
+    var recursive = false
+}
+
+extension FolderScanner {
+    // Rescans only the changed parts of a fully retained tree and recomputes the totals above them.
+    // A plain change means that folder's own entries changed; a recursive change means anything at
+    // or below that path may have appeared, changed, or gone.
+    public func update(
+        _ tree: ScanItem,
+        changes: [ScanChange],
+        sameVolumeOnly: Bool = false,
+        onProgress: (Int) -> Void = { _ in }
+    ) throws -> ScanItem {
+        try Task.checkCancellation()
+        let changed = ChangedPaths()
+        for change in changes {
+            guard let parts = PathScope.components(of: change.path, under: tree.url.path) else {
+                if change.recursive, PathScope.contains(change.path, tree.url.path) { changed.recursive = true }
+                continue
+            }
+            var cursor = changed
+            for part in parts {
+                if let next = cursor.children[part] { cursor = next } else {
+                    let next = ChangedPaths()
+                    cursor.children[part] = next
+                    cursor = next
+                }
+            }
+            if change.recursive { cursor.recursive = true } else { cursor.entries = true }
+        }
+
+        var rootInfo = stat()
+        if sameVolumeOnly, lstat(tree.url.path, &rootInfo) != 0 {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        var count = 0
+        let clock = ContinuousClock()
+        var lastUpdate = clock.now
+        let result = try apply(changed, to: tree, device: sameVolumeOnly ? rootInfo.st_dev : nil) {
+            count += 1
+            if lastUpdate.duration(to: clock.now) >= .milliseconds(100) {
+                onProgress(count)
+                lastUpdate = clock.now
+            }
+        }
+        try Task.checkCancellation()
+        onProgress(count)
+        guard let result else { throw POSIXError(.ENOENT) }
+        return result
+    }
+
+    private func apply(_ changed: ChangedPaths, to node: ScanItem, device: dev_t?,
+                       didVisit: () -> Void) throws -> ScanItem? {
+        try Task.checkCancellation()
+        guard !changed.recursive, node.kind == .folder, node.issue == nil else {
+            return try revisit(node.url, device: device, didVisit: didVisit)
+        }
+        var known: [String: ScanItem] = [:]
+        for child in node.children { known[child.url.lastPathComponent] = child }
+        var children: [ScanItem] = []
+
+        if changed.entries || changed.children.keys.contains(where: { known[$0] == nil }) {
+            didVisit()
+            guard let entries = try? FileManager.default.contentsOfDirectory(
+                at: node.url, includingPropertiesForKeys: [], options: []
+            ) else { return try revisit(node.url, device: device, didVisit: didVisit) }
+            for entry in entries {
+                let name = entry.lastPathComponent
+                if let old = known[name], let below = changed.children[name] {
+                    if let child = try apply(below, to: old, device: device, didVisit: didVisit) { children.append(child) }
+                } else if let old = known[name], old.kind == .folder, old.issue == nil, isFolder(entry, device: device) {
+                    children.append(old)
+                } else {
+                    children.append(try visit(entry, levels: .max, allocatedSize: false, device: device, didVisit: didVisit))
+                }
+            }
+        } else {
+            for old in node.children {
+                guard let below = changed.children[old.url.lastPathComponent] else { children.append(old); continue }
+                if let child = try apply(below, to: old, device: device, didVisit: didVisit) { children.append(child) }
+            }
+        }
+
+        var bytes: Int64 = 0
+        var isIncomplete = false
+        for child in children {
+            let (sum, overflow) = bytes.addingReportingOverflow(child.bytes)
+            bytes = overflow ? .max : sum
+            isIncomplete = isIncomplete || child.isIncomplete || overflow
+        }
+        children.sort(by: Self.largestFirst)
+        return ScanItem(url: node.url, kind: .folder, bytes: bytes, isIncomplete: isIncomplete, issue: nil, children: children)
+    }
+
+    private func revisit(_ url: URL, device: dev_t?, didVisit: () -> Void) throws -> ScanItem? {
+        var info = stat()
+        if lstat(url.path, &info) != 0, errno == ENOENT { return nil }
+        return try visit(url, levels: .max, allocatedSize: false, device: device, didVisit: didVisit)
+    }
+
+    private func isFolder(_ url: URL, device: dev_t?) -> Bool {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return false }
+        return device == nil || info.st_dev == device
     }
 }
