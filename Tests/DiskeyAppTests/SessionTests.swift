@@ -154,6 +154,10 @@ final class SessionTests: XCTestCase {
         model.useFolder(root)
         await eventually { !model.searching }
         XCTAssertEqual(scans, 1)
+        model.invalidate(paths: [root.path + "-outside/file"])
+        XCTAssertEqual(model.items.count, 1)
+        XCTAssertFalse(model.deep.stale)
+        try FileManager.default.removeItem(at: file)
         model.invalidate(paths: [file.path])
         XCTAssertTrue(model.items.isEmpty)
         model.submit()

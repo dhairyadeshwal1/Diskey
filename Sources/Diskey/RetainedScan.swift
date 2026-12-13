@@ -48,6 +48,8 @@ class RetainedScan<Scope: Equatable, Value>: ObservableObject {
     private let coordinator: ScanCoordinator
     private let operation: Operation
     var didFinish: ((Value) -> Void)?
+    var willStart: ((_ scopeChanged: Bool) -> Void)?
+    var didStore: ((Scope, Value, Date) -> Void)?
 
     init(coordinator: ScanCoordinator, operation: @escaping Operation) {
         self.coordinator = coordinator
@@ -61,20 +63,43 @@ class RetainedScan<Scope: Equatable, Value>: ObservableObject {
 
     func refresh(_ scope: Scope) {
         cancel()
+        willStart?(self.scope != scope)
         if self.scope != scope { value = nil; scannedAt = nil }
         self.scope = scope
         attempted = true
+        run(scope, waiting: "Waiting for other scans…") { [operation] progress in try await operation(scope, progress) }
+    }
+
+    // Replaces the retained value with a cheaper partial rescan. A failure keeps the value it started from.
+    func update(_ change: @escaping (Value, @escaping @Sendable (String) -> Void) async throws -> Value) {
+        guard let scope, let value, !scanning else { return }
+        run(scope, waiting: "Updating changed folders…") { progress in try await change(value, progress) }
+    }
+
+    // Shows a result saved by an earlier launch. It is only a starting point for the next scan.
+    @discardableResult
+    func restore(scope: Scope, value: Value, scannedAt: Date, stale: Bool, attempted: Bool) -> Bool {
+        guard self.scope == nil, !self.attempted, !scanning else { return false }
+        self.scope = scope
+        self.value = value
+        self.scannedAt = scannedAt
+        self.stale = stale
+        self.attempted = attempted
+        return true
+    }
+
+    private func run(_ scope: Scope, waiting: String, job: @escaping (@escaping @Sendable (String) -> Void) async throws -> Value) {
         cancelled = false
         stale = value != nil
         error = nil
         scanning = true
-        progress = "Waiting for other scans…"
+        progress = waiting
         let generation = UUID()
         self.generation = generation
-        task = Task { [weak self, coordinator, operation] in
+        task = Task { [weak self, coordinator] in
             do {
                 let result = try await coordinator.run {
-                    try await operation(scope) { [weak self] message in
+                    try await job { [weak self] message in
                         Task { @MainActor [weak self] in
                             guard self?.generation == generation else { return }
                             self?.progress = message
@@ -82,12 +107,14 @@ class RetainedScan<Scope: Equatable, Value>: ObservableObject {
                     }
                 }
                 guard let self, self.generation == generation, !Task.isCancelled else { return }
+                let date = Date()
                 self.value = result
-                self.scannedAt = Date()
+                self.scannedAt = date
                 self.stale = false
                 self.scanning = false
                 self.task = nil
                 self.didFinish?(result)
+                self.didStore?(scope, result, date)
             } catch {
                 guard let self, self.generation == generation else { return }
                 self.scanning = false
@@ -110,6 +137,18 @@ class RetainedScan<Scope: Equatable, Value>: ObservableObject {
         cancel()
         stale = true
         if discard { value = nil; scannedAt = nil }
+    }
+
+    func markStale() {
+        if value != nil { stale = true }
+    }
+
+    // Keeps the current value on screen and rescans the next time the tool asks for this scope.
+    func refreshOnReturn() {
+        cancel()
+        cancelled = false
+        stale = value != nil
+        attempted = false
     }
 }
 

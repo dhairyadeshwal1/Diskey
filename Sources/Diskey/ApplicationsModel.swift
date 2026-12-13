@@ -25,6 +25,8 @@ final class ApplicationsModel: ObservableObject {
     @Published var receipt: EngineUninstallReceipt?
     @Published var recovery: [EngineUninstallRecord]?
     var didMutate: (([String]) -> Void)?
+    var didStore: (([EngineApplication], [String]) -> Void)?
+    private var refreshOnReturn = false
     private var cached: [String: EngineUninstallReport] = [:]
     private var client: (any UninstallServing)?
     private var task: Task<Void, Never>?
@@ -52,12 +54,35 @@ final class ApplicationsModel: ObservableObject {
     var canReview: Bool {
         busy == nil && !stale && report?.candidates.contains(where: { $0.category == "application" && $0.eligible && selected.contains($0.path) }) == true
     }
-    func ensure() { if !attempted { refresh() } }
+    func ensure() {
+        if !attempted || (refreshOnReturn && busy == nil && receipt == nil && plan == nil) { refresh() }
+    }
+
+    // The saved list is only something to look at while this launch reads the real one.
+    @discardableResult
+    func restore(apps: [EngineApplication], issues: [String]) -> Bool {
+        guard !attempted, self.apps.isEmpty, busy == nil else { return false }
+        self.apps = apps
+        self.issues = issues
+        return true
+    }
+
+    func filesChanged(_ paths: [String]) {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let bundles = paths.filter { path in
+            path.split(separator: "/").contains { $0.lowercased().hasSuffix(".app") }
+                || ["/Applications", home + "/Applications"].contains { PathScope.contains(path, $0) }
+        }
+        guard !bundles.isEmpty || paths.contains(where: { PathScope.overlaps(home + "/Library", $0) }) else { return }
+        invalidate()
+        if !bundles.isEmpty { refreshOnReturn = true }
+    }
 
     func refresh() {
         guard busy == nil else { return }
         stop()
         attempted = true
+        refreshOnReturn = false
         cached = [:]; report = nil; focused = nil; selected = []; plan = nil
         let client = makeClient()
         self.client = client
@@ -66,6 +91,7 @@ final class ApplicationsModel: ObservableObject {
             try Task.checkCancellation()
             guard let list = response.applications else { throw self.invalidResponse() }
             self.apps = list.apps; self.issues = list.issues; self.stale = false
+            self.didStore?(list.apps, list.issues)
         }
     }
 
@@ -116,6 +142,7 @@ final class ApplicationsModel: ObservableObject {
             self.receipt = receipt
             let changed = receipt.records.filter { $0.state == "removed" }.map(\.original)
             self.apps.removeAll { changed.contains($0.path) }
+            self.didStore?(self.apps, self.issues)
             self.cached = [:]; self.report = nil; self.selected = []; self.focused = nil
             self.didMutate?(changed)
         }

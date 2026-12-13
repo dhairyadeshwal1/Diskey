@@ -67,7 +67,8 @@ struct WorkspaceView: View {
                 ZStack {
                     switch destination ?? .overview {
                     case .overview:
-                        OverviewView { destination = $0 }
+                        OverviewView(cleanup: session.cleanup, storage: session.storage, applications: session.applications,
+                                     scan: session.scanEverything) { destination = $0 }
                     case .applications:
                         ApplicationsView(model: session.applications)
                     case .cleanup:
@@ -113,6 +114,10 @@ struct WorkspaceView: View {
 }
 
 private struct OverviewView: View {
+    @ObservedObject var cleanup: EngineReviewModel
+    @ObservedObject var storage: StorageReviewModel
+    @ObservedObject var applications: ApplicationsModel
+    let scan: () -> Void
     let navigate: (Destination) -> Void
     @State private var volumeName = "Startup Disk"
     @State private var capacity: Int64?
@@ -121,36 +126,30 @@ private struct OverviewView: View {
     @State private var refreshing = false
     @State private var refreshID = UUID()
 
+    private var scanning: Bool { cleanup.busy != nil || storage.scanning || applications.busy != nil }
+    private var scanned: Bool { cleanup.report != nil || storage.report != nil || !applications.apps.isEmpty }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 PageHeading(title: "A little more room.", subtitle: "Understand your storage. Make space for what matters.") {
-                    EmptyView()
+                    Button(action: scan) {
+                        Label(scanning ? "Scanning…" : scanned ? "Scan Again" : "Scan My Mac", systemImage: "sparkle.magnifyingglass")
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .keyboardShortcut(.defaultAction).disabled(scanning)
                 }
                 diskSummary
-                Divider()
-                HStack(alignment: .center, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 9) {
-                        Label("Start with a closer look", systemImage: "sparkles")
-                            .font(.title2.weight(.semibold))
-                        Text("Find recognized caches and possible app leftovers.\nReview each item before making any changes.")
-                            .foregroundStyle(.secondary).lineSpacing(3)
-                    }
-                    Spacer(minLength: 0)
-                    Button("Review Cleanup") { navigate(.cleanup) }
-                        .buttonStyle(.borderedProminent).controlSize(.large)
-                        .keyboardShortcut(.defaultAction)
+                HStack(alignment: .top, spacing: 14) {
+                    tile(.cleanup, summary: cleanupSummary, working: cleanup.busy != nil)
+                    tile(.systemData, summary: storageSummary, working: storage.scanning)
+                    tile(.applications, summary: applicationsSummary, working: applications.busy != nil)
                 }
-                Divider()
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Explore your storage").font(.headline).padding(.bottom, 6)
-                    toolRow(.applications, description: "Remove apps and review their related files.")
-                    Divider().padding(.leading, 48)
+                    Text("More tools").font(.headline).padding(.bottom, 6)
                     toolRow(.explorer, description: "See what’s taking up space, folder by folder.")
                     Divider().padding(.leading, 48)
                     toolRow(.duplicates, description: "Find identical copies of files across your Mac.")
-                    Divider().padding(.leading, 48)
-                    toolRow(.systemData, description: "Inspect caches, app data, and developer storage.")
                     Divider().padding(.leading, 48)
                     toolRow(.search, description: "Find files and apps by name, then review them.")
                     Divider().padding(.leading, 48)
@@ -167,6 +166,61 @@ private struct OverviewView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshID = UUID()
         }
+    }
+
+    private var cleanupSummary: (value: String, caption: String) {
+        guard let report = cleanup.report else {
+            if cleanup.busy != nil { return ("Scanning…", "Looking for caches and leftovers.") }
+            if cleanup.receipt != nil { return ("Cleaned", "Your last cleanup is in Recovery.") }
+            return ("Not scanned", "Find caches your apps can rebuild.")
+        }
+        let safe = report.candidates.filter(\.canQuarantine)
+        guard !safe.isEmpty else { return ("Nothing to clean", "\(report.candidates.count) items are listed for review only.") }
+        let total = safe.reduce(UInt64(0)) { $0.addingReportingOverflow($1.measurement.logicalBytes).partialValue }
+        return (bytes(Int64(clamping: total)), "in \(safe.count) cache\(safe.count == 1 ? "" : "s") your apps can rebuild")
+    }
+
+    private var storageSummary: (value: String, caption: String) {
+        guard let report = storage.report else {
+            return storage.scanning ? ("Scanning…", "Measuring app and system storage.") : ("Not scanned", "See what’s behind System Data.")
+        }
+        let count = report.caches.count + report.storageDetails.count
+        guard let largest = report.caches.max(by: { $0.measurement.logicalBytes < $1.measurement.logicalBytes }) else {
+            return ("\(count) locations", "No recognized caches found.")
+        }
+        return ("\(count) locations", "Largest: \(largest.headline), \(bytes(Int64(clamping: largest.measurement.logicalBytes)))")
+    }
+
+    private var applicationsSummary: (value: String, caption: String) {
+        guard !applications.apps.isEmpty else {
+            return applications.busy != nil ? ("Scanning…", "Reading installed apps.") : ("Not scanned", "Remove apps with their leftover files.")
+        }
+        let removable = applications.apps.filter { !$0.protected }.count
+        return ("\(removable) app\(removable == 1 ? "" : "s")", "you can remove, with their related files")
+    }
+
+    private func tile(_ item: Destination, summary: (value: String, caption: String), working: Bool) -> some View {
+        Button { navigate(item) } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: item.symbol).font(.title3).foregroundStyle(Color.accentColor)
+                    Text(item.title).font(.headline)
+                    Spacer(minLength: 0)
+                    if working { ProgressView().controlSize(.small) }
+                    else { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary) }
+                }
+                Text(summary.value).font(.system(.title, design: .rounded).weight(.semibold))
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                Text(summary.caption).font(.callout).foregroundStyle(.secondary)
+                    .lineLimit(2).frame(maxWidth: .infinity, minHeight: 36, alignment: .topLeading)
+            }
+            .padding(18)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.07)))
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(item.title): \(summary.value), \(summary.caption)")
     }
 
     private var diskSummary: some View {
