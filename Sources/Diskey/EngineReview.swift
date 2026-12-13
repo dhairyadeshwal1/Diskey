@@ -330,12 +330,14 @@ struct EngineReview: View {
                 Text("Caches").tag("caches")
                 Text("Leftovers").tag("leftovers")
             }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 310)
-            let safe = Set(report.candidates.filter(\.canQuarantine).map(\.id))
-            Button(safe.isSubset(of: model.selected) ? "Deselect All" : "Select Safe Items") {
-                model.selected = safe.isSubset(of: model.selected) ? [] : safe
+            let selectable = Set(filtered(report).filter(\.canQuarantine).map(\.id))
+            let allSelected = !selectable.isEmpty && selectable.isSubset(of: model.selected)
+            Button(allSelected ? "Deselect All" : "Select All") {
+                if allSelected { model.selected.subtract(selectable) } else { model.selected.formUnion(selectable) }
             }
-            .disabled(safe.isEmpty || model.stale || model.busy != nil || report.budgetExhausted || report.cancelled)
-            .help("Selects every cache that its app can rebuild and isn’t in use right now.")
+            .keyboardShortcut("a", modifiers: .command)
+            .disabled(selectable.isEmpty || model.stale || model.busy != nil || report.budgetExhausted || report.cancelled)
+            .help("Selects every item in this list that can be cleaned. Items marked “Review only” stay unselected.")
             Spacer(minLength: 0)
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
