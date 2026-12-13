@@ -22,8 +22,7 @@ struct ScanView: View {
                 }.padding(.horizontal, 28)
             }
             if let date = model.scannedAt {
-                Text("Last scanned \(date.formatted(date: .omitted, time: .standard))\(model.stale ? " · Needs refresh" : "")")
-                    .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 28)
+                LastScanned(date: date, note: model.stale ? "Needs refresh" : nil).padding(.horizontal, 28)
             }
             if let error = model.error { Text(error).padding(.horizontal, 28) }
             if model.cancelled { Text("Scan canceled. Previous results, if any, are retained.").padding(.horizontal, 28) }
@@ -55,6 +54,21 @@ struct ScanView: View {
             }
             .padding()
 
+            if model.folders.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(Array(model.folders.enumerated()), id: \.offset) { index, crumb in
+                            if index > 0 {
+                                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                            }
+                            Button(crumb.name) { model.goBack(to: index) }
+                                .buttonStyle(.borderless).font(.callout)
+                                .foregroundStyle(index == model.folders.count - 1 ? Color.primary : Color.secondary)
+                                .disabled(index == model.folders.count - 1)
+                        }
+                    }
+                }.padding(.horizontal).padding(.bottom, 6)
+            }
             HStack(alignment: .firstTextBaseline) {
                 Text(folder.name)
                     .font(.title2.bold())
@@ -87,7 +101,7 @@ struct ScanView: View {
                             .frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         List(folder.children, selection: $model.selection) { item in
-                            row(item).tag(item.id)
+                            row(item, parentBytes: folder.bytes).tag(item.id)
                         }
                         .listStyle(.inset)
                         .background(RememberScroll(offset: Binding(get: { model.scrollOffsets[folder.url] ?? 0 }, set: { model.scrollOffsets[folder.url] = $0 })))
@@ -103,8 +117,9 @@ struct ScanView: View {
         }
     }
 
-    private func row(_ item: ScanItem) -> some View {
-        HStack(spacing: 8) {
+    private func row(_ item: ScanItem, parentBytes: Int64) -> some View {
+        let share = parentBytes > 0 ? min(1, max(0, Double(item.bytes) / Double(parentBytes))) : 0
+        return HStack(spacing: 8) {
             Image(systemName: icon(item.kind))
                 .foregroundStyle(item.kind == .folder ? Color.accentColor : .secondary)
                 .frame(width: 22)
@@ -115,9 +130,16 @@ struct ScanView: View {
                 .truncationMode(.middle)
                 .help(item.name)
             Spacer(minLength: 8)
+            if share > 0 {
+                ShareBar(share: share)
+                    .frame(width: 70, height: 6)
+                    .help(share.formatted(.percent.precision(.fractionLength(0...1))) + " of this folder")
+                    .accessibilityHidden(true)
+            }
             Text(sizeLabel(item))
                 .monospacedDigit()
                 .lineLimit(1)
+                .frame(minWidth: 72, alignment: .trailing)
             if item.kind == .folder {
                 Button {
                     model.open(item)
@@ -191,6 +213,19 @@ struct ScanView: View {
         let size = item.bytes == 0 ? "0 bytes" :
             ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .decimal)
         return item.isIncomplete ? "\(size) · Incomplete" : size
+    }
+
+    private struct ShareBar: View {
+        let share: Double
+        var body: some View {
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.08))
+                    Capsule().fill(Color.accentColor.opacity(0.75))
+                        .frame(width: max(2, proxy.size.width * share))
+                }
+            }
+        }
     }
 
     private func icon(_ kind: ScanItem.Kind) -> String {

@@ -18,6 +18,8 @@ use crate::{FileIdentity, IssueKind, Measurement, ScanIssue};
 pub struct ScanProgress {
     pub phase: &'static str,
     pub visited_entries: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_bytes: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -66,6 +68,7 @@ pub(crate) struct ScanContext {
     pub issues: Vec<ScanIssue>,
     pub issue_count: u64,
     pub progress: Option<ProgressObserver>,
+    pub content_bytes: Option<u64>,
     phase: &'static str,
 }
 
@@ -79,6 +82,7 @@ impl ScanContext {
             issues: vec![],
             issue_count: 0,
             progress: None,
+            content_bytes: None,
             phase: "scanning",
         }
     }
@@ -111,11 +115,12 @@ impl ScanContext {
         self.phase = phase;
         self.notify();
     }
-    fn notify(&self) {
+    pub fn notify(&self) {
         if let Some(observer) = &self.progress {
             (observer.0)(ScanProgress {
                 phase: self.phase,
                 visited_entries: self.visited,
+                content_bytes: self.content_bytes,
             });
         }
     }

@@ -51,6 +51,19 @@ final class EngineReviewModel: ObservableObject {
     }
 
     func ensure() { if !attempted { start() } }
+
+    var canSelect: Bool {
+        guard let report, busy == nil, !stale else { return false }
+        return !report.budgetExhausted && !report.cancelled
+    }
+    var selectedBytes: UInt64 {
+        totalBytes(report?.candidates.filter { selected.contains($0.id) }.map(\.measurement.logicalBytes) ?? [])
+    }
+    func selectAll(_ candidates: [EngineCandidate]) {
+        guard canSelect else { return }
+        selected.formUnion(candidates.filter(\.canQuarantine).map(\.id))
+    }
+
     func invalidate(clear: Bool = false) {
         if scanning { stop() }
         stale = true
@@ -193,7 +206,6 @@ final class EngineReviewModel: ObservableObject {
 
 struct EngineReview: View {
     @ObservedObject var model: EngineReviewModel
-    let close: () -> Void
     @State private var confirmTrash: EngineRecoveryItem?
 
     var body: some View {
@@ -201,38 +213,31 @@ struct EngineReview: View {
             PageHeading(title: "Cleanup", subtitle: "A considered cleanup. Every item is yours to review.") {
                 Button { model.showRecovery() } label: { Label("Recovery", systemImage: "clock.arrow.circlepath") }
                     .disabled(model.busy != nil)
-                Button { model.rescan() } label: { Image(systemName: "arrow.clockwise") }
-                    .disabled(model.busy != nil).help("Scan again").accessibilityLabel("Scan again")
+                Button { model.rescan() } label: { Label("Scan Again", systemImage: "arrow.clockwise") }
+                    .disabled(model.busy != nil).help("Scan again (⌘R)").keyboardShortcut("r")
             }
             if let date = model.scannedAt {
-                Text("Last scanned \(date.formatted(date: .omitted, time: .standard))\(model.stale ? " · Refresh before cleanup" : "")")
-                    .font(.caption).foregroundStyle(.secondary)
+                LastScanned(date: date, note: model.stale ? "Scan again before cleanup" : nil)
             }
             if let busy = model.busy {
                 HStack(spacing: 12) {
                     ProgressView().controlSize(.small)
-                    Text(busy).font(.callout).foregroundStyle(.secondary)
+                    Text(busy).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                     Spacer()
-                    Button("Stop") { model.stop(); close() }
+                    Button("Stop") { model.stop() }
                 }
             }
             if let report = model.report {
                 reportView(report)
             } else if let receipt = model.receipt {
-                Label(receipt.interrupted ? "Review the interrupted operation" : "Your cleanup has been recorded", systemImage: "checkmark.circle")
-                    .font(.title2.weight(.semibold))
-                List(receipt.items) { item in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(item.original)
-                        Text(item.detail).font(.callout).foregroundStyle(.secondary)
-                    }.padding(.vertical, 6)
-                }
-                Text("Open Recovery to check each item, restore it, or move eligible items to Trash. Recovery still uses disk space.")
-                    .font(.callout).foregroundStyle(.secondary)
+                receiptView(receipt)
             } else if model.busy != nil {
                 QuietState(symbol: "sparkles", title: "Getting the full picture", detail: "Checking recognized caches, installed apps, and possible leftovers. Your files stay where they are.")
             } else {
-                QuietState(symbol: "arrow.clockwise", title: "Ready for another look", detail: "Scan again to review current caches and possible leftovers.")
+                VStack(spacing: 0) {
+                    QuietState(symbol: "arrow.clockwise", title: "Ready for another look", detail: "Scan again to review current caches and possible leftovers.")
+                    Button("Scan Again") { model.rescan() }.controlSize(.large).padding(.bottom, 48)
+                }
             }
         }
         .padding(28)
@@ -240,40 +245,100 @@ struct EngineReview: View {
         .onChange(of: model.filter) { _ in model.scrollOffset = 0 }
         .onChange(of: model.query) { _ in model.scrollOffset = 0 }
         .onDisappear { model.dismissReview(); confirmTrash = nil }
-        .alert("Engine could not finish", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK") { model.error = nil } } message: { Text(model.error ?? "") }
-        .sheet(isPresented: Binding(get: { model.plan != nil }, set: { if !$0 { model.cancelPlan() } })) {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Move selected caches to Recovery?").font(.title2)
-                Text("The engine rechecks activity and file changes before each move. You can restore these items or move them to Trash afterward. This step does not reclaim disk space.")
-                List(model.plan ?? []) { candidate in VStack(alignment: .leading) { Text(candidate.path); Text("\(bytes(candidate.measurement.logicalBytes)) · \(candidate.consequences)").font(.caption) } }
-                HStack { Button("Cancel", action: model.cancelPlan); Spacer(); Button("Move to Recovery", action: model.quarantine).buttonStyle(.borderedProminent) }
-            }.padding().frame(width: 650, height: 420)
+        .alert("Cleanup couldn’t finish", isPresented: Binding(get: { model.error != nil && model.recovery == nil }, set: { if !$0 { model.error = nil } })) { Button("OK") { model.error = nil } } message: { Text(model.error ?? "") }
+        .sheet(isPresented: Binding(get: { model.plan != nil }, set: { if !$0 { model.cancelPlan() } })) { planSheet }
+        .sheet(isPresented: Binding(get: { model.recovery != nil }, set: { if !$0 { model.recovery = nil } })) { recoverySheet }
+    }
+
+    private func receiptView(_ receipt: EngineReceipt) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label(receipt.interrupted ? "Review the interrupted operation" : "Moved to Recovery",
+                  systemImage: receipt.interrupted ? "exclamationmark.triangle" : "checkmark.circle")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(receipt.interrupted ? Color.orange : Color.primary)
+            Text("Open Recovery to check each item, restore it, or move eligible items to Trash. Recovery still uses disk space.")
+                .font(.callout).foregroundStyle(.secondary)
+            List(receipt.items) { item in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(abbreviatedPath(item.original)).lineLimit(1).truncationMode(.middle).help(item.original)
+                    Text(item.detail).font(.caption).foregroundStyle(.secondary)
+                }.padding(.vertical, 4)
+            }.listStyle(.inset)
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.08)))
+            HStack {
+                Button("Open Recovery") { model.showRecovery() }.disabled(model.busy != nil)
+                Spacer()
+                Button("Scan Again") { model.rescan() }.buttonStyle(.borderedProminent).disabled(model.busy != nil)
+            }
         }
-        .sheet(isPresented: Binding(get: { model.recovery != nil }, set: { if !$0 { model.recovery = nil } })) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack { Text("Recovery").font(.title2); Spacer(); Button("Refresh", action: model.showRecovery).disabled(model.busy != nil); Button("Done") { model.recovery = nil } }
-                Text("Restore never replaces an existing file. Items in Trash can only be restored while they still exist there. Moving an item to Trash does not permanently delete it.")
-                if model.busy != nil { ProgressView() }
-                if model.recovery?.isEmpty == true {
-                    QuietState(symbol: "clock.arrow.circlepath", title: "No recovery items", detail: "Caches moved to Recovery will appear here so you can restore them or move them to Trash.")
-                }
-                List(model.recovery ?? []) { item in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(item.original)
-                        Text("\(item.state.replacingOccurrences(of: "_", with: " ")) · \(item.detail)").font(.caption).foregroundStyle(.secondary)
-                        HStack {
-                            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(item.stored)]) }
-                            if item.canRestore { Button("Restore") { model.restore(item.id) }.disabled(model.busy != nil) }
-                            if item.state == "quarantined" { Button("Move to Trash") { confirmTrash = item }.disabled(model.busy != nil) }
-                        }
+    }
+
+    private var planSheet: some View {
+        let plan = model.plan ?? []
+        return VStack(alignment: .leading, spacing: 16) {
+            Label("Move \(plural(plan.count, "cache")) to Recovery?", systemImage: "clock.arrow.circlepath")
+                .font(.title2.weight(.semibold))
+            Text("Diskey rechecks activity and file changes before each move. You can restore these items or move them to Trash afterward. This step doesn’t free disk space yet.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            List(plan) { candidate in
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(abbreviatedPath(candidate.path)).lineLimit(1).truncationMode(.middle).help(candidate.path)
+                        Text(candidate.consequences).font(.caption).foregroundStyle(.secondary)
                     }
-                }
-            }.padding().frame(width: 700, height: 450)
-            .alert("Move this recovery item to macOS Trash?", isPresented: Binding(get: { confirmTrash != nil }, set: { if !$0 { confirmTrash = nil } })) {
-                Button("Cancel", role: .cancel) { confirmTrash = nil }
-                Button("Move to Trash") { if let item = confirmTrash { model.trash(item.id) }; confirmTrash = nil }
-            } message: { Text(confirmTrash?.original ?? "") }
-        }
+                    Spacer()
+                    Text(formattedBytes(candidate.measurement.logicalBytes)).monospacedDigit().foregroundStyle(.secondary)
+                }.padding(.vertical, 3)
+            }.listStyle(.inset)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.08)))
+            HStack {
+                Text("Total \(formattedBytes(totalBytes(plan.map(\.measurement.logicalBytes))))").font(.headline).monospacedDigit()
+                Spacer()
+                Button("Cancel", action: model.cancelPlan).keyboardShortcut(.cancelAction)
+                Button("Move to Recovery", action: model.quarantine)
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(model.busy != nil)
+            }
+        }.padding(24).frame(width: 650, height: 460)
+    }
+
+    private var recoverySheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("Cleanup Recovery", systemImage: "clock.arrow.circlepath").font(.title2.weight(.semibold))
+                Spacer()
+                Button("Refresh", action: model.showRecovery).disabled(model.busy != nil)
+                Button("Done") { model.recovery = nil }.keyboardShortcut(.cancelAction)
+            }
+            Text("Restore never replaces an existing file. Items in Trash can only be restored while they still exist there. Moving an item to Trash doesn’t permanently delete it.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let busy = model.busy { HStack { ProgressView().controlSize(.small); Text(busy).font(.callout).foregroundStyle(.secondary) } }
+            if let error = model.error { Label(error, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.red).textSelection(.enabled) }
+            if model.recovery?.isEmpty == true {
+                QuietState(symbol: "clock.arrow.circlepath", title: "No recovery items", detail: "Caches moved to Recovery will appear here so you can restore them or move them to Trash.")
+            } else {
+                List(model.recovery ?? []) { item in
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(abbreviatedPath(item.original)).lineLimit(1).truncationMode(.middle).help(item.original)
+                            Text("\(item.state.replacingOccurrences(of: "_", with: " ").capitalized) · \(item.detail)")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button { NSWorkspace.shared.activateFileViewerSelecting([FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(item.stored)]) } label: {
+                            Image(systemName: "arrow.up.forward.square")
+                        }.buttonStyle(.borderless).help("Show in Finder").accessibilityLabel("Show \(item.original) in Finder")
+                        if item.canRestore { Button("Restore") { model.restore(item.id) }.disabled(model.busy != nil) }
+                        if item.state == "quarantined" { Button("Move to Trash…") { confirmTrash = item }.disabled(model.busy != nil) }
+                    }.padding(.vertical, 4)
+                }.listStyle(.inset)
+            }
+        }.padding(24).frame(width: 720, height: 480)
+        .alert("Move this recovery item to macOS Trash?", isPresented: Binding(get: { confirmTrash != nil }, set: { if !$0 { confirmTrash = nil } })) {
+            Button("Cancel", role: .cancel) { confirmTrash = nil }
+            Button("Move to Trash", role: .destructive) { if let item = confirmTrash { model.trash(item.id) }; confirmTrash = nil }
+        } message: { Text(confirmTrash?.original ?? "") }
     }
 
     private func filtered(_ report: EngineReport) -> [EngineCandidate] {
@@ -302,6 +367,10 @@ struct EngineReview: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Filter results", text: $model.query).textFieldStyle(.plain)
+                if !model.query.isEmpty {
+                    Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+                        .buttonStyle(.borderless).accessibilityLabel("Clear filter")
+                }
             }
             .padding(7)
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
@@ -356,15 +425,23 @@ struct EngineReview: View {
         Divider()
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.selected.isEmpty ? "Nothing selected" : "\(model.selected.count) item\(model.selected.count == 1 ? "" : "s") selected").fontWeight(.medium)
+                Text(model.selected.isEmpty ? "Nothing selected" : "\(plural(model.selected.count, "item")) selected · \(formattedBytes(model.selectedBytes))")
+                    .fontWeight(.medium).monospacedDigit()
                 let hidden = model.selected.subtracting(Set(visible.map(\.id))).count
-                Text(hidden > 0 ? "\(hidden) selected item\(hidden == 1 ? " is" : "s are") hidden by your filters." : "File sizes aren’t guaranteed recovered space.")
+                Text(hidden > 0 ? "\(plural(hidden, "selected item")) hidden by your filters." : "File sizes aren’t guaranteed recovered space.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
+            if visible.contains(where: \.canQuarantine) {
+                Button("Select All Caches") { model.selectAll(visible) }
+                    .disabled(!model.canSelect || visible.filter(\.canQuarantine).allSatisfy { model.selected.contains($0.id) })
+            }
+            if !model.selected.isEmpty {
+                Button("Clear") { model.selected = [] }.disabled(model.busy != nil)
+            }
             Button("Review Selected…", action: model.prepare)
                 .buttonStyle(.borderedProminent).controlSize(.large)
-                .disabled(model.selected.isEmpty || model.stale || model.busy != nil || report.budgetExhausted || report.cancelled)
+                .disabled(model.selected.isEmpty || !model.canSelect)
         }
     }
 
@@ -375,17 +452,17 @@ struct EngineReview: View {
                 set: { if $0 { model.selected.insert(candidate.id) } else { model.selected.remove(candidate.id) } }
             ))
             .toggleStyle(.checkbox).labelsHidden()
-            .disabled(!candidate.canQuarantine || model.stale || model.busy != nil || report.budgetExhausted || report.cancelled)
+            .disabled(!candidate.canQuarantine || !model.canSelect)
             Image(systemName: candidate.kind == "possible_app_leftover" ? "app.dashed" : "folder")
                 .foregroundStyle(Color.accentColor).font(.title3).frame(width: 24)
             VStack(alignment: .leading, spacing: 5) {
                 Text(URL(fileURLWithPath: candidate.path).lastPathComponent).fontWeight(.medium).lineLimit(1)
-                Text(candidate.path.replacingOccurrences(of: NSHomeDirectory() + "/", with: "~/"))
+                Text(abbreviatedPath(candidate.path))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                Text(status(candidate)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(status(candidate)).font(.caption).foregroundStyle(candidate.canQuarantine ? Color.green : Color.secondary).lineLimit(1)
             }
             Spacer(minLength: 6)
-            Text(bytes(candidate.measurement.logicalBytes)).font(.callout).monospacedDigit()
+            Text(formattedBytes(candidate.measurement.logicalBytes)).font(.callout).monospacedDigit()
         }.padding(.vertical, 7).help(candidate.path)
     }
 
@@ -405,13 +482,19 @@ struct EngineReview: View {
                 Text(candidate.consequences).font(.callout)
             }
             Divider()
-            LabeledContent("File size", value: bytes(candidate.measurement.logicalBytes))
-            LabeledContent("On disk", value: bytes(candidate.measurement.allocatedBytes))
+            LabeledContent("File size", value: formattedBytes(candidate.measurement.logicalBytes))
+            LabeledContent("On disk", value: formattedBytes(candidate.measurement.allocatedBytes))
             if !candidate.measurement.complete {
                 Label("Measurement incomplete", systemImage: "exclamationmark.triangle").font(.caption)
             }
             Text(candidate.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: candidate.path)]) }
+            if candidate.canQuarantine {
+                Toggle("Include in cleanup", isOn: Binding(
+                    get: { model.selected.contains(candidate.id) },
+                    set: { if $0 { model.selected.insert(candidate.id) } else { model.selected.remove(candidate.id) } }
+                )).toggleStyle(.checkbox).disabled(!model.canSelect)
+            }
         }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -422,6 +505,4 @@ struct EngineReview: View {
         if !candidate.canQuarantine { return "Review only" }
         return "Rebuildable cache"
     }
-
-    private func bytes(_ count: UInt64) -> String { ByteCountFormatter.string(fromByteCount: Int64(clamping: count), countStyle: .file) }
 }

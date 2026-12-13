@@ -21,15 +21,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("serve" | "uninstall") => true,
         Some("explore") => return explore(arguments).map_err(Into::into),
         Some("storage") => return storage(arguments).map_err(Into::into),
+        Some("duplicates") => return duplicates(arguments).map_err(Into::into),
         Some("--help" | "-h") | None => {
             println!(
-                "DiskeyEngine — macOS storage analysis and reversible cleanup\n\nUsage: diskey-engine scan --home PATH --apps PATH [--apps PATH ...]\n       [--native-bridge ABSOLUTE_PATH] [--exclude HOME_RELATIVE_PATH]\n       [--no-leftovers] [--max-entries N] [--remember-ownership]\n\n       diskey-engine explore --root PATH [--duplicates]\n       [--max-content-bytes N] [--max-entries N] [--large-min-bytes N]\n       [--exclude SCOPE_RELATIVE_PATH]\n\n       diskey-engine storage --home PATH [--shared-library PATH]\n       [--virtual-memory PATH] [--include-other-storage] [--max-entries N]\n\nscan is read-only unless ownership history is explicitly enabled. serve uses the same arguments, requires a native bridge,\nand accepts JSON-lines commands for the app's live review session.\nSaved reports cannot authorize cleanup. No permanent deletion is implemented.\nOn Linux, use macOS-shaped fixtures only."
+                "DiskeyEngine — macOS storage analysis and reversible cleanup\n\nUsage: diskey-engine scan --home PATH --apps PATH [--apps PATH ...]\n       [--native-bridge ABSOLUTE_PATH] [--exclude HOME_RELATIVE_PATH]\n       [--no-leftovers] [--max-entries N] [--remember-ownership]\n\n       diskey-engine explore --root PATH [--duplicates]\n       [--max-content-bytes N] [--max-entries N] [--large-min-bytes N]\n       [--exclude SCOPE_RELATIVE_PATH]\n\n       diskey-engine duplicates --root PATH [--exclude SCOPE_RELATIVE_PATH]\n       [--min-bytes N] [--max-entries N] [--include-hidden]\n\n       diskey-engine storage --home PATH [--shared-library PATH]\n       [--virtual-memory PATH] [--include-other-storage] [--max-entries N]\n\nscan is read-only unless ownership history is explicitly enabled. serve uses the same arguments, requires a native bridge,\nand accepts JSON-lines commands for the app's live review session.\nSaved reports cannot authorize cleanup. No permanent deletion is implemented.\nOn Linux, use macOS-shaped fixtures only."
             );
             return Ok(());
         }
         _ => {
             return Err(
-                "Expected 'scan', 'serve', 'uninstall', 'explore', 'storage', or '--help'".into(),
+                "Expected 'scan', 'serve', 'uninstall', 'explore', 'storage', 'duplicates', or '--help'".into(),
             );
         }
     };
@@ -258,6 +259,64 @@ fn explore(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> io::Resul
     }
     let report = DiskeyEngine::new()?.explore(&options, Cancellation::default())?;
     emit(serde_json::to_value(report)?)
+}
+
+/// Read-only duplicate search for the app. Streams progress, then one `duplicates` event.
+fn duplicates(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
+    let result = (|| -> io::Result<diskey_engine::ExplorationReport> {
+        let mut root = None;
+        let mut exclusions = Vec::new();
+        let mut minimum = 1024 * 1024;
+        let mut entries = 20_000_000;
+        let mut hidden = false;
+        while let Some(argument) = arguments.next() {
+            let mut value = || {
+                arguments
+                    .next()
+                    .ok_or_else(|| io::Error::other("Missing duplicates argument value"))
+            };
+            let mut number = || -> io::Result<u64> {
+                value()?
+                    .to_string_lossy()
+                    .parse::<u64>()
+                    .map_err(io::Error::other)
+            };
+            match argument.to_str() {
+                Some("--root") => root = Some(PathBuf::from(value()?)),
+                Some("--exclude") => exclusions.push(PathBuf::from(value()?)),
+                Some("--min-bytes") => minimum = number()?,
+                Some("--max-entries") => entries = number()?,
+                Some("--include-hidden") => hidden = true,
+                _ => return Err(io::Error::other("Unknown duplicates argument")),
+            }
+        }
+        let mut options = diskey_engine::ExplorerOptions::new(
+            root.ok_or_else(|| io::Error::other("duplicates requires --root"))?,
+        );
+        options.exclusions = exclusions;
+        options.detect_duplicates = true;
+        options.minimum_duplicate_bytes = minimum.max(1);
+        options.skip_hidden = !hidden;
+        // Keeps the response well under the app's 32 MiB message limit.
+        options.max_duplicate_files = 50_000;
+        // Only duplicates are wanted; cancellation, not a read budget, bounds the work.
+        options.minimum_large_file_bytes = u64::MAX;
+        options.max_content_bytes = u64::MAX;
+        options.limits.max_entries = entries;
+        options.progress = Some(diskey_engine::ProgressObserver(std::sync::Arc::new(
+            |progress| {
+                let _ = emit(serde_json::json!({ "event": "progress", "progress": progress }));
+            },
+        )));
+        DiskeyEngine::new()?.explore(&options, Cancellation::default())
+    })();
+    match result {
+        Ok(report) => emit(serde_json::json!({ "event": "duplicates", "exploration": report })),
+        Err(error) => {
+            emit(serde_json::json!({ "event": "error", "message": error.to_string() }))?;
+            Err(error)
+        }
+    }
 }
 
 fn storage(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {

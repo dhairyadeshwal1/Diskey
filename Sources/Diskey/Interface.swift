@@ -47,6 +47,44 @@ struct FileIcon: View {
     }
 }
 
+func formattedBytes(_ count: UInt64) -> String {
+    ByteCountFormatter.string(fromByteCount: Int64(clamping: count), countStyle: .file)
+}
+
+func totalBytes<S: Sequence>(_ values: S) -> UInt64 where S.Element == UInt64 {
+    values.reduce(0) { total, value in
+        let (sum, overflow) = total.addingReportingOverflow(value)
+        return overflow ? .max : sum
+    }
+}
+
+/// Shows a path relative to the home folder, e.g. `~/Library/Caches`.
+func abbreviatedPath(_ path: String) -> String {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    if path == home { return "~" }
+    return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+}
+
+func plural(_ count: Int, _ singular: String, _ pluralForm: String? = nil) -> String {
+    "\(count.formatted()) \(count == 1 ? singular : pluralForm ?? singular + "s")"
+}
+
+/// "Last scanned 3 minutes ago", kept current while the page is open.
+struct LastScanned: View {
+    let date: Date
+    var note: String?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let age = context.date.timeIntervalSince(date) < 60 ? "just now"
+                : date.formatted(.relative(presentation: .named, unitsStyle: .wide))
+            Text("Last scanned \(age)\(note.map { " · \($0)" } ?? "")")
+                .font(.caption).foregroundStyle(.secondary)
+                .help(date.formatted(date: .abbreviated, time: .standard))
+        }
+    }
+}
+
 struct InterfaceSettings: View {
     @AppStorage("appearance") private var appearance = "system"
 

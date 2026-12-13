@@ -58,6 +58,11 @@ final class ScanModel: RetainedScan<URL, ScanItem> {
         guard canGoBack else { return }
         selection = folders.removeLast().id
     }
+    func goBack(to index: Int) {
+        guard folders.indices.contains(index), index < folders.count - 1 else { return }
+        selection = folders[index + 1].id
+        folders.removeSubrange((index + 1)...)
+    }
     func showInFinder() {
         guard let item = selectedItem ?? folder else { return }
         NSWorkspace.shared.activateFileViewerSelecting([item.url])

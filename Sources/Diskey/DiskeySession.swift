@@ -10,6 +10,7 @@ final class DiskeySession: ObservableObject {
     let cleanup: EngineReviewModel
     let explorer: ScanModel
     let applications: ApplicationsModel
+    let duplicates: DuplicatesModel
     private var observers: [NSObjectProtocol] = []
     private var accessState: [Bool] = []
 
@@ -21,6 +22,8 @@ final class DiskeySession: ObservableObject {
         cleanup = EngineReviewModel(coordinator: coordinator)
         explorer = ScanModel(coordinator: coordinator)
         applications = ApplicationsModel(coordinator: coordinator)
+        duplicates = DuplicatesModel(coordinator: coordinator)
+        duplicates.didMutate = { [weak self] in self?.filesChanged($0) }
         applications.didMutate = { [weak self] in self?.filesChanged($0) }
         search.didMutate = { [weak self] in self?.filesChanged($0) }
         cleanup.didMutate = { [weak self] in self?.filesChanged($0) }
@@ -44,6 +47,7 @@ final class DiskeySession: ObservableObject {
 
     func filesChanged(_ paths: [String]) {
         applications.invalidate()
+        duplicates.invalidate()
         storage.invalidate(discard: true)
         explorer.invalidateResults()
         // Full report invalidation avoids retaining affected ancestor totals or selections.
@@ -53,6 +57,7 @@ final class DiskeySession: ObservableObject {
 
     private func environmentChanged() {
         applications.invalidate()
+        duplicates.invalidate()
         storage.invalidate(discard: true)
         explorer.invalidateResults()
         cleanup.stop()
@@ -73,6 +78,7 @@ final class DiskeySession: ObservableObject {
         explorer.cancel()
         cleanup.stop()
         applications.stop()
+        duplicates.shutdown()
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
             NSWorkspace.shared.notificationCenter.removeObserver(observer)

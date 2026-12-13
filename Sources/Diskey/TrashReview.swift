@@ -7,6 +7,7 @@ struct TrashReview: View {
     var didMutate: ([String]) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
     @State private var items: [Trash.Item] = []
+    @State private var sizes: [URL: Int64] = [:]
     @State private var loadError: String?
     @State private var notice: String?
     @State private var pending: Trash.Item?
@@ -19,8 +20,14 @@ struct TrashReview: View {
                 Button("Refresh") { reload() }.disabled(busy)
                 if !embedded { Button("Done") { dismiss() }.disabled(busy) }
             }
-            Text("Deleting an item here is permanent and cannot be undone.")
-                .font(.callout).foregroundStyle(.secondary)
+            HStack {
+                Text("Deleting an item here is permanent and cannot be undone.")
+                Spacer()
+                if !busy && !items.isEmpty {
+                    Text("\(plural(items.count, "item")) · \(ByteCountFormatter.string(fromByteCount: sizes.values.reduce(0, +), countStyle: .file))")
+                        .monospacedDigit()
+                }
+            }.font(.callout).foregroundStyle(.secondary)
             if let notice { Text(notice).textSelection(.enabled) }
             if busy {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -38,13 +45,21 @@ struct TrashReview: View {
                 QuietState(symbol: "trash", title: "Your Trash is empty", detail: "Items you move to Trash will appear here for a final review.")
             } else {
                 List(items) { item in
-                    HStack {
-                        Image(systemName: "doc").foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        FileIcon(url: item.url, size: 24)
                         Text(item.url.lastPathComponent)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .help(item.url.path)
                         Spacer()
+                        if let size = sizes[item.url] {
+                            Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+                                .foregroundStyle(.secondary).monospacedDigit()
+                        }
+                        Button { NSWorkspace.shared.activateFileViewerSelecting([item.url]) } label: {
+                            Image(systemName: "arrow.up.forward.square")
+                        }.buttonStyle(.borderless).help("Show in Finder")
+                            .accessibilityLabel("Show \(item.url.lastPathComponent) in Finder")
                         Button("Delete Permanently…") {
                             pending = item
                             confirming = true
@@ -70,7 +85,7 @@ struct TrashReview: View {
         pending = nil
         busy = true
         Task {
-            let (updated, result) = await Task.detached(priority: .userInitiated) {
+            let (updated, result, measured) = await Task.detached(priority: .userInitiated) {
                 let trash = Trash()
                 var message: String?
                 if let item {
@@ -81,14 +96,24 @@ struct TrashReview: View {
                         message = "Couldn’t finish deleting \(item.url.lastPathComponent). \(error.localizedDescription)"
                     }
                 }
-                return (Result { try trash.items() }, message)
+                let listed = Result { try trash.items() }
+                var measured: [URL: Int64] = [:]
+                for entry in (try? listed.get()) ?? [] {
+                    // Allocated size reflects the space emptying Trash would free.
+                    if let scan = try? FolderScanner().scan(entry.url, retainingLevels: 0, allocatedSize: true, sameVolumeOnly: true) {
+                        measured[entry.url] = scan.bytes
+                    }
+                }
+                return (listed, message, measured)
             }.value
             switch updated {
             case .success(let current):
                 items = current
+                sizes = measured
                 loadError = nil
             case .failure(let error):
                 items = []
+                sizes = [:]
                 loadError = "Diskey couldn’t read your home Trash. \(error.localizedDescription)"
             }
             if let item { didMutate([item.url.path]) }

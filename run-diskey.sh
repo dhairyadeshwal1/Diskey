@@ -31,11 +31,12 @@ CARGO_HOME="${CARGO_HOME:-$PWD/.cargo-cache}" cargo build --release --locked --b
 binary_dir="$(swift build --disable-sandbox --show-bin-path "$@")"
 # Stage the launchable bundle outside iCloud Drive so it stays locally signed.
 app="$(getconf DARWIN_USER_TEMP_DIR)Diskey-local/Diskey.app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp -X "$binary_dir/Diskey" "$app/Contents/MacOS/Diskey"
 cp -X "$binary_dir/DiskeyNativeBridge" "$app/Contents/MacOS/DiskeyNativeBridge"
 cp -X target/release/diskey-engine "$app/Contents/MacOS/diskey-engine"
 cp -X Diskey-Info.plist "$app/Contents/Info.plist"
+cp -X Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 codesign --force --sign - "$app/Contents/MacOS/DiskeyNativeBridge"
 codesign --force --sign - "$app/Contents/MacOS/diskey-engine"
 codesign --force --sign - "$app"

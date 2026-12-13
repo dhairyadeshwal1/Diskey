@@ -46,8 +46,7 @@ struct SystemReview: View {
                 }
             }
             if let date = model.scannedAt {
-                Text("Last scanned \(date.formatted(date: .omitted, time: .standard))\(model.stale ? " · Needs refresh" : "")")
-                    .font(.caption).foregroundStyle(.secondary)
+                LastScanned(date: date, note: model.stale ? "Needs refresh" : nil)
             }
             if model.cancelled { Text("Inspection canceled. Previous results, if any, are retained.").font(.callout) }
             if let error = model.error { Text(error).foregroundStyle(.secondary) }

@@ -38,6 +38,16 @@ To explore another folder, click **Choose Folder to Scan** and select **Download
 
 Diskey adds up file lengths. An incomplete total includes only the data Diskey could measure. Symbolic links are skipped. Compression, clones, and other shared storage can make the amount you could recover differ from the displayed size.
 
+## Find duplicate files
+
+Open **Duplicate Files** from the sidebar or the welcome screen and choose **Find Duplicates**. Diskey searches every folder you can open on the startup disk, except macOS system folders (`/System`, `/Library`, `/private`, `/usr` and similar) and each user's `~/Library`, where copies belong to apps. Hidden folders are skipped unless you turn on **Include hidden folders**; they mostly hold app and developer-tool files. Files in iCloud that aren't downloaded are skipped so the search never downloads them. Apps, packages, and photo libraries are treated as single items and not searched inside.
+
+Files are grouped by size, then compared by a sample of their start and end, a SHA-256 hash, and finally byte by byte. Only files at least as large as the **Minimum size** (1 MB by default) are compared. The largest groups are listed first.
+
+Tick the copies you don't need, or choose **Select Extra Copies** to keep the oldest copy in each group, then **Move to Trash…**. Diskey never lets you select every copy in a group. Before moving anything, it confirms that the copy you're keeping and each selected copy are unchanged since the scan. Sizes are file lengths; copies that share storage as APFS clones can free less space than shown.
+
+The engine command is `diskey-engine duplicates --root / [--exclude PATH] [--min-bytes N] [--include-hidden]`.
+
 ## Permanently delete items from Trash
 
 Open **Review Trash** from the welcome screen or cleanup results. Find the item in your home Trash, choose **Delete Permanently…**, then check the path and confirm. This action can’t be undone.

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{self, FileType};
@@ -18,6 +18,13 @@ pub struct ExplorerOptions {
     pub minimum_large_file_bytes: u64,
     pub max_content_bytes: u64,
     pub detect_duplicates: bool,
+    /// Files smaller than this are never compared. Keeps whole-disk scans bounded.
+    pub minimum_duplicate_bytes: u64,
+    /// Skip dot-folders and dot-files, where copies usually belong to tools and apps.
+    pub skip_hidden: bool,
+    /// Report at most this many files across duplicate groups, largest groups first.
+    pub max_duplicate_files: usize,
+    pub progress: Option<ProgressObserver>,
 }
 
 impl ExplorerOptions {
@@ -29,6 +36,10 @@ impl ExplorerOptions {
             minimum_large_file_bytes: 100 * 1024 * 1024,
             max_content_bytes: 512 * 1024 * 1024,
             detect_duplicates: false,
+            minimum_duplicate_bytes: 1,
+            skip_hidden: false,
+            max_duplicate_files: usize::MAX,
+            progress: None,
         }
     }
 }
@@ -65,6 +76,7 @@ pub struct ExplorationReport {
     pub root: PathBuf,
     pub large_files: Vec<ObservedFile>,
     pub duplicates: Vec<DuplicateGroup>,
+    pub omitted_duplicate_groups: u64,
     pub project_artifacts: Vec<ProjectArtifact>,
     pub issues: Vec<ScanIssue>,
     pub omitted_issue_count: u64,
@@ -93,7 +105,11 @@ impl DiskeyEngine {
         let mut explorer = Explorer {
             root,
             options,
-            context: ScanContext::new(options.limits.clone(), cancellation),
+            context: {
+                let mut context = ScanContext::new(options.limits.clone(), cancellation);
+                context.progress = options.progress.clone();
+                context
+            },
             files: vec![],
             artifacts: vec![],
             seen: HashSet::new(),
@@ -102,11 +118,21 @@ impl DiskeyEngine {
             content_limited: false,
         };
         explorer.walk(Path::new(""), 0)?;
-        let duplicates = if options.detect_duplicates && !explorer.context.stopped() {
+        let mut duplicates = if options.detect_duplicates && !explorer.context.stopped() {
             explorer.duplicates()?
         } else {
             vec![]
         };
+        let mut reported = 0usize;
+        let kept = duplicates
+            .iter()
+            .take_while(|group| {
+                reported = reported.saturating_add(group.files.len());
+                reported <= options.max_duplicate_files
+            })
+            .count();
+        let omitted_duplicate_groups = (duplicates.len() - kept) as u64;
+        duplicates.truncate(kept);
         let mut large_files = explorer
             .files
             .into_iter()
@@ -123,6 +149,7 @@ impl DiskeyEngine {
             root: explorer.root.path,
             large_files,
             duplicates,
+            omitted_duplicate_groups,
             project_artifacts: explorer.artifacts,
             incomplete: explorer.context.stopped()
                 || explorer.context.issue_count > 0
@@ -168,6 +195,10 @@ impl Explorer<'_> {
                 .iter()
                 .any(|exclude| child.starts_with(exclude))
                 || cloud_path(&child)
+                || (self.options.skip_hidden
+                    && child
+                        .file_name()
+                        .is_some_and(|name| name.as_encoded_bytes().starts_with(b".")))
             {
                 continue;
             }
@@ -198,13 +229,27 @@ impl Explorer<'_> {
                         let opened = self.root.open_regular(&child)?;
                         let stat = fs::fstat(&opened)?;
                         let stamp = identity(&stat);
-                        if !self.seen.insert((stamp.device, stamp.inode)) {
+                        // Only multiply-linked files can alias; skipping the rest bounds memory.
+                        if stat.st_nlink > 1 && !self.seen.insert((stamp.device, stamp.inode)) {
                             self.aliases += 1;
+                            return Ok(());
+                        }
+                        let size = stat.st_size.max(0) as u64;
+                        if size < self.retain_threshold() {
+                            return Ok(());
+                        }
+                        if dataless(&stat) {
+                            // Reading an evicted file would download it from iCloud.
+                            self.context.issue(
+                                &path,
+                                IssueKind::UnsupportedFile,
+                                "Stored in iCloud only; not downloaded or compared",
+                            );
                             return Ok(());
                         }
                         self.files.push(ObservedFile {
                             path: path.clone(),
-                            logical_bytes: stat.st_size.max(0) as u64,
+                            logical_bytes: size,
                             allocated_bytes: (stat.st_blocks.max(0) as u64).saturating_mul(512),
                             identity: stamp,
                         });
@@ -243,10 +288,25 @@ impl Explorer<'_> {
         }
     }
 
+    /// Smallest file worth remembering after enumeration.
+    fn retain_threshold(&self) -> u64 {
+        if self.options.detect_duplicates {
+            self.options
+                .minimum_duplicate_bytes
+                .max(1)
+                .min(self.options.minimum_large_file_bytes)
+        } else {
+            self.options.minimum_large_file_bytes
+        }
+    }
+
     fn duplicates(&mut self) -> io::Result<Vec<DuplicateGroup>> {
+        self.context.content_bytes = Some(0);
+        self.context.phase("comparing");
+        let minimum = self.options.minimum_duplicate_bytes.max(1);
         let mut by_size: BTreeMap<u64, Vec<ObservedFile>> = BTreeMap::new();
         for file in &self.files {
-            if file.logical_bytes > 0 {
+            if file.logical_bytes >= minimum {
                 by_size
                     .entry(file.logical_bytes)
                     .or_default()
@@ -254,13 +314,18 @@ impl Explorer<'_> {
             }
         }
         let mut result = Vec::new();
-        for (size, files) in by_size.into_iter().filter(|(_, files)| files.len() > 1) {
+        // Largest first: a budget stop or cancellation keeps the groups that matter most.
+        for (size, files) in by_size
+            .into_iter()
+            .rev()
+            .filter(|(_, files)| files.len() > 1)
+        {
             if self.context.stopped() || self.content_limited {
                 break;
             }
             let mut samples: BTreeMap<Vec<u8>, Vec<ObservedFile>> = BTreeMap::new();
             for file in files {
-                match self.hash(&file, 4096.min(size)) {
+                match self.sample(&file, size) {
                     Ok(hash) => samples.entry(hash).or_default().push(file),
                     Err(error) => self.context.io_issue(&file.path, error),
                 }
@@ -301,7 +366,29 @@ impl Explorer<'_> {
             }
         }
         result.sort_by_key(|group| std::cmp::Reverse(group.bytes_per_file));
+        self.context.notify();
         Ok(result)
+    }
+
+    /// Hash the first and last 4 KiB. Media files often share headers, so the tail matters.
+    fn sample(&mut self, file: &ObservedFile, size: u64) -> io::Result<Vec<u8>> {
+        const SAMPLE: u64 = 4096;
+        if size <= SAMPLE * 2 {
+            return self.hash(file, size);
+        }
+        let mut opened = self.open(file)?;
+        let mut buffer = [0; SAMPLE as usize];
+        let mut hash = Sha256::new();
+        self.budget(SAMPLE * 2)?;
+        opened.read_exact(&mut buffer)?;
+        hash.update(buffer);
+        opened.seek(SeekFrom::Start(size - SAMPLE))?;
+        opened.read_exact(&mut buffer)?;
+        hash.update(buffer);
+        if identity(&fs::fstat(&opened)?) != file.identity {
+            return Err(io::Error::other("File changed while sampling"));
+        }
+        Ok(hash.finalize().to_vec())
     }
 
     fn open(&self, file: &ObservedFile) -> io::Result<File> {
@@ -324,7 +411,13 @@ impl Explorer<'_> {
             self.content_limited = true;
             return Err(io::Error::other("Content read budget exceeded"));
         }
+        let before = self.read;
         self.read += bytes;
+        if before >> 26 != self.read >> 26 {
+            // Report roughly every 64 MiB of content compared.
+            self.context.content_bytes = Some(self.read);
+            self.context.notify();
+        }
         Ok(())
     }
 
@@ -368,6 +461,17 @@ impl Explorer<'_> {
         }
         Ok(true)
     }
+}
+
+#[cfg(target_os = "macos")]
+fn dataless(stat: &rustix::fs::Stat) -> bool {
+    const SF_DATALESS: u32 = 0x4000_0000;
+    stat.st_flags & SF_DATALESS != 0
+}
+
+#[cfg(not(target_os = "macos"))]
+fn dataless(_: &rustix::fs::Stat) -> bool {
+    false
 }
 
 fn cloud_path(path: &Path) -> bool {

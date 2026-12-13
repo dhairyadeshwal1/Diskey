@@ -19,6 +19,10 @@ struct MacReview: View {
                     .textFieldStyle(.plain)
                     .onChange(of: model.text) { _ in model.queryChanged() }
                     .onSubmit { submit() }
+                if !model.text.isEmpty {
+                    Button { model.text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+                        .buttonStyle(.borderless).accessibilityLabel("Clear search")
+                }
                 Button("Search", action: submit)
             }
             .padding(10)
@@ -42,8 +46,7 @@ struct MacReview: View {
             }
             if model.direct {
                 if let date = model.deep.scannedAt {
-                    Text("Last scanned \(date.formatted(date: .omitted, time: .standard)) · File lengths\(model.deep.stale ? " · Needs refresh" : "")")
-                        .font(.caption).foregroundStyle(.secondary)
+                    LastScanned(date: date, note: model.deep.stale ? "File lengths · Needs refresh" : "File lengths")
                 }
                 if model.deep.cancelled { Text("Scan canceled. Any previous results are from the earlier scan.").font(.caption) }
                 if let error = model.deep.error { Text(error).foregroundStyle(.secondary) }
@@ -67,13 +70,15 @@ struct MacReview: View {
                         FileIcon(url: item.url, size: 24)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(item.url.lastPathComponent).fontWeight(.medium)
-                            Text(item.url.path).font(.caption).foregroundStyle(.secondary)
+                            Text(abbreviatedPath(item.url.path)).font(.caption).foregroundStyle(.secondary)
                                 .lineLimit(1).truncationMode(.middle).help(item.url.path)
                         }
                         Spacer()
                         Text(item.bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
-                            .foregroundStyle(.secondary)
-                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+                            .foregroundStyle(.secondary).monospacedDigit()
+                        Button { NSWorkspace.shared.activateFileViewerSelecting([item.url]) } label: {
+                            Image(systemName: "arrow.up.forward.square")
+                        }.buttonStyle(.borderless).help("Show in Finder").accessibilityLabel("Show \(item.url.lastPathComponent) in Finder")
                         Button("Review…") { model.prepare(item) }.disabled(model.preparing || model.moving)
                     }.tag(item.id).id(item.id)
                 }

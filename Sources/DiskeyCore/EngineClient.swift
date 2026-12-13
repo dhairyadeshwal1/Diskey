@@ -18,7 +18,7 @@ public struct EngineMeasurement: Decodable {
     public let complete: Bool
 }
 
-public struct EngineIssue: Decodable { public let path: String; public let detail: String }
+public struct EngineIssue: Decodable, Sendable { public let path: String; public let detail: String; public let kind: String? }
 public struct EngineInventory: Decodable { public let readable: Bool }
 public struct EngineReport: Decodable {
     public let inventory: EngineInventory?
@@ -62,7 +62,14 @@ public struct EngineRecoveryItem: Decodable, Identifiable {
 }
 
 public struct EngineReceipt: Decodable { public let items: [EngineRecoveryItem]; public let interrupted: Bool }
-public struct EngineProgress: Decodable { public let phase: String; public let visitedEntries: UInt64 }
+public struct EngineProgress: Decodable {
+    public let phase: String
+    public let visitedEntries: UInt64
+    public let contentBytes: UInt64?
+    public init(phase: String, visitedEntries: UInt64, contentBytes: UInt64? = nil) {
+        self.phase = phase; self.visitedEntries = visitedEntries; self.contentBytes = contentBytes
+    }
+}
 public struct EngineResponse: Decodable {
     public let event: String
     public let message: String?
@@ -73,6 +80,7 @@ public struct EngineResponse: Decodable {
     public let item: EngineRecoveryItem?
     public let progress: EngineProgress?
     public let storage: EngineStorageReport?
+    public let exploration: EngineExplorationReport?
     public let applications: EngineApplicationList?
     public let uninstallReport: EngineUninstallReport?
     public let uninstallCandidates: [EngineUninstallCandidate]?
@@ -140,13 +148,27 @@ public final class EngineClient: @unchecked Sendable {
         } onCancel: { self.stop() }
     }
 
-    private func start(arguments: [String], requiresNative: Bool) async throws -> EngineResponse {
+    /// Read-only, content-verified duplicate search below `root`. Exclusions are relative to `root`.
+    public func findDuplicates(root: URL, exclusions: [String], minimumBytes: UInt64, includeHidden: Bool) async throws -> EngineExplorationReport {
+        var arguments = ["duplicates", "--root", root.path, "--min-bytes", String(minimumBytes)]
+        arguments += exclusions.flatMap { ["--exclude", $0] }
+        if includeHidden { arguments.append("--include-hidden") }
+        let request = arguments
+        return try await withTaskCancellationHandler {
+            let response = try await start(arguments: request, requiresNative: false, endedMessage: "The duplicate search ended before a report was returned. Try scanning again.")
+            guard response.event == "duplicates", let report = response.exploration, report.schemaVersion == 1, report.readOnly else { throw failure("The engine returned an invalid duplicate report.") }
+            return report
+        } onCancel: { self.stop() }
+    }
+
+    private func start(arguments: [String], requiresNative: Bool, endedMessage: String? = nil) async throws -> EngineResponse {
         try await perform {
             guard FileManager.default.isExecutableFile(atPath: self.engine.path), !requiresNative || FileManager.default.isExecutableFile(atPath: self.native.path) else {
                 throw self.failure("The engine helpers are missing. Build and launch Diskey with run-diskey.sh.")
             }
             let process = Process()
-            if !requiresNative { self.endedMessage = "Storage inspection ended before a report was returned. Try scanning again." }
+            if let endedMessage { self.endedMessage = endedMessage }
+            else if !requiresNative { self.endedMessage = "Storage inspection ended before a report was returned. Try scanning again." }
             let input = Pipe(), output = Pipe()
             process.executableURL = self.engine
             process.arguments = arguments

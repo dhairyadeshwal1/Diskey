@@ -38,6 +38,7 @@ struct ApplicationsView: View {
     private var applicationList: some View {
         VStack(spacing: 0) {
             TextField("Search applications", text: $model.query).textFieldStyle(.roundedBorder).padding(12)
+                .disabled(model.apps.isEmpty)
             List(selection: Binding(get: { model.focused }, set: { if let path = $0 { model.inspect(path) } })) {
                 ForEach(model.filteredApps) { app in
                     HStack(spacing: 10) {
@@ -50,7 +51,12 @@ struct ApplicationsView: View {
                     }.padding(.vertical, 4).tag(app.path)
                 }
             }.listStyle(.inset).disabled(model.busy != nil)
-            Text("\(model.filteredApps.count) applications").font(.caption).foregroundStyle(.secondary).padding(12)
+            .overlay {
+                if model.filteredApps.isEmpty && !model.query.isEmpty {
+                    Text("No apps match “\(model.query)”").font(.callout).foregroundStyle(.secondary).padding()
+                }
+            }
+            Text(plural(model.filteredApps.count, "application")).font(.caption).foregroundStyle(.secondary).padding(12)
         }
     }
 
@@ -82,7 +88,7 @@ struct ApplicationsView: View {
                             Divider()
                         }
                         if !report.issues.isEmpty {
-                            DisclosureGroup("\(report.issues.count) locations or checks need attention") {
+                            DisclosureGroup(report.issues.count == 1 ? "1 location or check needs attention" : "\(report.issues.count) locations or checks need attention") {
                                 ForEach(Array(report.issues.enumerated()), id: \.offset) { _, issue in
                                     Text(issue).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                                 }
@@ -95,11 +101,11 @@ struct ApplicationsView: View {
                 Divider()
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("\(model.selected.count) items selected").font(.headline)
-                        Text("\(selectedSize(report)) to move to Recovery").font(.caption).foregroundStyle(.secondary)
+                        Text(model.selected.isEmpty ? "Nothing selected" : "\(plural(model.selected.count, "item")) selected").font(.headline)
+                        Text(model.selected.isEmpty ? "Select the app to review its removal." : "\(selectedSize(report)) to move to Recovery").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Review Removal…") { model.prepare() }.buttonStyle(.borderedProminent).disabled(!model.canReview)
+                    Button("Review Removal…") { model.prepare() }.buttonStyle(.borderedProminent).controlSize(.large).disabled(!model.canReview)
                 }.padding(20)
             }
         } else if let receipt = model.receipt {
@@ -116,7 +122,7 @@ struct ApplicationsView: View {
                         Divider()
                     }
                     if let preserved = receipt.preserved, !preserved.isEmpty {
-                        DisclosureGroup("\(preserved.count) related items were kept") {
+                        DisclosureGroup(preserved.count == 1 ? "1 related item was kept" : "\(preserved.count) related items were kept") {
                             ForEach(preserved) { item in
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(item.path).font(.callout).textSelection(.enabled)
@@ -134,7 +140,7 @@ struct ApplicationsView: View {
                 Text("Choose an application").font(.title2.weight(.semibold))
                 Text("See its files, understand what’s shared,\nand decide what to remove.").multilineTextAlignment(.center).foregroundStyle(.secondary)
                 if !model.issues.isEmpty {
-                    DisclosureGroup("Application inventory has \(model.issues.count) issues") {
+                    DisclosureGroup("Application inventory has \(plural(model.issues.count, "issue"))") {
                         ScrollView { Text(model.issues.joined(separator: "\n")).font(.caption).textSelection(.enabled) }.frame(maxHeight: 150)
                     }.frame(maxWidth: 400)
                 }
@@ -151,9 +157,9 @@ struct ApplicationsView: View {
                 HStack {
                     Text(item.title).font(.headline)
                     Spacer()
-                    Text(item.measurement.complete ? bytes(item.measurement.allocatedBytes) : "Size unavailable").font(.callout).foregroundStyle(.secondary)
+                    Text(item.measurement.complete ? formattedBytes(item.measurement.allocatedBytes) : "Size unavailable").font(.callout).foregroundStyle(.secondary)
                 }
-                Text(item.path.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path + "/", with: "~/"))
+                Text(abbreviatedPath(item.path))
                     .font(.callout).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                 Text(item.keptReason ?? item.evidence).font(.caption).foregroundStyle(item.eligible ? Color.secondary : Color.orange)
                 if item.eligible && !item.recommended { Text(item.consequences).font(.caption).foregroundStyle(.secondary) }
@@ -240,10 +246,6 @@ struct ApplicationsView: View {
             .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
     }
     private func selectedSize(_ report: EngineUninstallReport) -> String {
-        bytes(report.candidates.filter { model.selected.contains($0.path) }.reduce(UInt64(0)) { total, item in
-            let (sum, overflow) = total.addingReportingOverflow(item.measurement.allocatedBytes)
-            return overflow ? UInt64.max : sum
-        })
+        formattedBytes(totalBytes(report.candidates.filter { model.selected.contains($0.path) }.map(\.measurement.allocatedBytes)))
     }
-    private func bytes(_ size: UInt64) -> String { ByteCountFormatter.string(fromByteCount: Int64(clamping: size), countStyle: .file) }
 }

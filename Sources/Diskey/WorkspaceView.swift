@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 private enum Destination: String, CaseIterable, Identifiable {
-    case overview, applications, cleanup, systemData, explorer, search, trash
+    case overview, applications, cleanup, systemData, explorer, duplicates, search, trash
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -11,6 +11,7 @@ private enum Destination: String, CaseIterable, Identifiable {
         case .cleanup: return "Cleanup"
         case .systemData: return "System Data"
         case .explorer: return "Space Explorer"
+        case .duplicates: return "Duplicate Files"
         case .search: return "File Search"
         case .trash: return "Trash"
         }
@@ -22,6 +23,7 @@ private enum Destination: String, CaseIterable, Identifiable {
         case .cleanup: return "sparkles"
         case .systemData: return "externaldrive"
         case .explorer: return "folder"
+        case .duplicates: return "doc.on.doc"
         case .search: return "doc.text.magnifyingglass"
         case .trash: return "trash"
         }
@@ -44,6 +46,7 @@ struct WorkspaceView: View {
                 }
                 Section("Files") {
                     navigationRow(.explorer)
+                    navigationRow(.duplicates)
                     navigationRow(.search)
                     navigationRow(.trash)
                 }
@@ -68,11 +71,13 @@ struct WorkspaceView: View {
                     case .applications:
                         ApplicationsView(model: session.applications)
                     case .cleanup:
-                        EngineReview(model: session.cleanup) { destination = .overview }
+                        EngineReview(model: session.cleanup)
                     case .systemData:
                         SystemReview(openCleanup: { destination = .cleanup }, openTrash: { destination = .trash }, close: { destination = .overview }, model: session.storage)
                     case .explorer:
                         ScanView(model: session.explorer)
+                    case .duplicates:
+                        DuplicatesView(model: session.duplicates)
                     case .search:
                         MacReview(model: session.search, openCleanup: { destination = .cleanup })
                     case .trash:
@@ -143,6 +148,8 @@ private struct OverviewView: View {
                     Divider().padding(.leading, 48)
                     toolRow(.explorer, description: "See what’s taking up space, folder by folder.")
                     Divider().padding(.leading, 48)
+                    toolRow(.duplicates, description: "Find identical copies of files across your Mac.")
+                    Divider().padding(.leading, 48)
                     toolRow(.systemData, description: "Inspect caches, app data, and developer storage.")
                     Divider().padding(.leading, 48)
                     toolRow(.search, description: "Find files and apps by name, then review them.")
@@ -157,6 +164,9 @@ private struct OverviewView: View {
             .frame(maxWidth: .infinity)
         }
         .task(id: refreshID) { await refreshCapacity() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshID = UUID()
+        }
     }
 
     private var diskSummary: some View {
@@ -182,12 +192,14 @@ private struct OverviewView: View {
                                 .frame(width: proxy.size.width * CGFloat(max(0, min(capacity, capacity - free))) / CGFloat(capacity))
                         }
                     }.frame(height: 9)
+                        .animation(.easeOut(duration: 0.35), value: free)
+                        .accessibilityElement()
                         .accessibilityLabel("\(bytes(capacity - free)) used of \(bytes(capacity))")
                     HStack {
                         Label("\(bytes(capacity - free)) used", systemImage: "circle.fill")
                             .labelStyle(StorageLegendStyle())
                         Spacer()
-                        Text("\(bytes(free)) free of \(bytes(capacity))")
+                        Text("\(bytes(free)) available of \(bytes(capacity))")
                     }.font(.callout).foregroundStyle(.secondary).monospacedDigit()
                 } else {
                     Text(capacityError ?? "Reading disk capacity…").foregroundStyle(.secondary)
@@ -220,12 +232,16 @@ private struct OverviewView: View {
         let result = await Task.detached(priority: .utility) {
             Result { () -> (String, Int64, Int64) in
                 let root = URL(fileURLWithPath: "/")
-                let values = try root.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey])
-                let name = try root.resourceValues(forKeys: [.volumeLocalizedNameKey]).volumeLocalizedName ?? "Startup Disk"
-                guard let total = values.volumeTotalCapacity, let available = values.volumeAvailableCapacity else {
+                let values = try root.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey,
+                                                               .volumeAvailableCapacityForImportantUsageKey, .volumeLocalizedNameKey])
+                let name = values.volumeLocalizedName ?? "Startup Disk"
+                // Match Finder and Storage Settings, which count purgeable space as available.
+                let important = values.volumeAvailableCapacityForImportantUsage.flatMap { $0 > 0 ? $0 : nil }
+                guard let total = values.volumeTotalCapacity,
+                      let available = important ?? values.volumeAvailableCapacity.map(Int64.init) else {
                     throw CocoaError(.fileReadUnknown)
                 }
-                return (name, Int64(total), Int64(available))
+                return (name, Int64(total), min(available, Int64(total)))
             }
         }.value
         guard !Task.isCancelled else { return }

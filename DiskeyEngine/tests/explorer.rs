@@ -145,3 +145,111 @@ fn exploration_cancellation_and_entry_budgets_are_reported() {
         .unwrap();
     assert!(report.incomplete && report.cancelled);
 }
+
+#[test]
+fn duplicate_search_compares_largest_groups_first_and_skips_small_files() {
+    let temp = tempfile::tempdir().unwrap();
+    for name in ["big-a", "big-b"] {
+        fs::write(temp.path().join(name), vec![7; 64 * 1024]).unwrap();
+    }
+    for name in ["small-a", "small-b"] {
+        fs::write(temp.path().join(name), vec![3; 1024]).unwrap();
+    }
+    let mut options = ExplorerOptions::new(temp.path().to_owned());
+    options.detect_duplicates = true;
+    options.minimum_large_file_bytes = u64::MAX;
+    // Enough to verify the large pair but not the small pair afterwards.
+    options.max_content_bytes = 64 * 1024 * 4 + 8192 * 2 + 100;
+    let report = DiskeyEngine::new()
+        .unwrap()
+        .explore(&options, Cancellation::default())
+        .unwrap();
+    assert_eq!(report.duplicates.len(), 1);
+    assert_eq!(report.duplicates[0].bytes_per_file, 64 * 1024);
+    assert!(report.incomplete);
+
+    options.max_content_bytes = u64::MAX;
+    options.minimum_duplicate_bytes = 2048;
+    let report = DiskeyEngine::new()
+        .unwrap()
+        .explore(&options, Cancellation::default())
+        .unwrap();
+    assert_eq!(report.duplicates.len(), 1);
+    assert_eq!(report.duplicates[0].bytes_per_file, 64 * 1024);
+    assert!(!report.incomplete);
+}
+
+#[test]
+fn same_head_and_size_but_different_tail_are_not_duplicates() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut a = vec![0; 100_000];
+    let b = a.clone();
+    a[99_999] = 1;
+    fs::write(temp.path().join("a"), a).unwrap();
+    fs::write(temp.path().join("b"), b).unwrap();
+    let mut options = ExplorerOptions::new(temp.path().to_owned());
+    options.detect_duplicates = true;
+    let report = DiskeyEngine::new()
+        .unwrap()
+        .explore(&options, Cancellation::default())
+        .unwrap();
+    assert!(report.duplicates.is_empty());
+    // The tail sample rejects the pair without reading whole files.
+    assert!(report.content_bytes_read <= 4 * 4096);
+}
+
+#[test]
+fn duplicates_command_streams_progress_and_a_report() {
+    let temp = tempfile::tempdir().unwrap();
+    for name in ["one", "two"] {
+        fs::write(temp.path().join(name), vec![9; 4096]).unwrap();
+    }
+    fs::create_dir(temp.path().join("skip")).unwrap();
+    fs::write(temp.path().join("skip/three"), vec![9; 4096]).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_diskey-engine"))
+        .args(["duplicates", "--min-bytes", "1024", "--exclude", "skip", "--root"])
+        .arg(temp.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let lines = String::from_utf8(output.stdout).unwrap();
+    let last: serde_json::Value = serde_json::from_str(lines.lines().last().unwrap()).unwrap();
+    assert_eq!(last["event"], "duplicates");
+    let groups = last["exploration"]["duplicates"].as_array().unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0]["files"].as_array().unwrap().len(), 2);
+    assert!(lines.lines().any(|line| line.contains("\"comparing\"")));
+
+    let failed = std::process::Command::new(env!("CARGO_BIN_EXE_diskey-engine"))
+        .args(["duplicates", "--root", "relative/missing"])
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stdout).contains("\"error\""));
+}
+
+#[test]
+fn hidden_folders_can_be_skipped_and_reports_are_capped() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir(temp.path().join(".tool")).unwrap();
+    for name in ["a", "b", ".tool/c"] {
+        fs::write(temp.path().join(name), vec![5; 2048]).unwrap();
+    }
+    for name in ["x", "y"] {
+        fs::write(temp.path().join(name), vec![6; 1024]).unwrap();
+    }
+    let mut options = ExplorerOptions::new(temp.path().to_owned());
+    options.detect_duplicates = true;
+    options.skip_hidden = true;
+    let engine = DiskeyEngine::new().unwrap();
+    let report = engine.explore(&options, Cancellation::default()).unwrap();
+    assert_eq!(report.duplicates.len(), 2);
+    assert_eq!(report.duplicates[0].files.len(), 2);
+
+    options.skip_hidden = false;
+    options.max_duplicate_files = 3;
+    let report = engine.explore(&options, Cancellation::default()).unwrap();
+    assert_eq!(report.duplicates.len(), 1);
+    assert_eq!(report.duplicates[0].files.len(), 3);
+    assert_eq!(report.omitted_duplicate_groups, 1);
+}
