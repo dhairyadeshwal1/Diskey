@@ -27,6 +27,45 @@ struct Ledger {
     entries: Vec<Entry>,
 }
 
+#[derive(Default)]
+pub(crate) struct KnownApps {
+    pub names: BTreeMap<String, String>,
+    pub removed: std::collections::BTreeSet<String>,
+}
+
+/// Reads the ledger without taking the store lock, so it never blocks a running scan.
+pub(crate) fn known_apps(root: &Root) -> KnownApps {
+    let mut known = KnownApps::default();
+    let Some(ledger) = root
+        .read_file(
+            &Path::new(DIRECTORY).join("ownership.data"),
+            8 * 1024 * 1024,
+        )
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Ledger>(&bytes).ok())
+    else {
+        return known;
+    };
+    let mut present = std::collections::BTreeSet::new();
+    for entry in &ledger.entries {
+        let Some(id) = entry.claim.bundle_id.as_ref().map(|id| id.to_lowercase()) else {
+            continue;
+        };
+        if entry.claim.path.extension().is_some_and(|e| e == "app")
+            && let Some(name) = entry.claim.path.file_stem().and_then(|n| n.to_str())
+        {
+            known.names.insert(id.clone(), name.to_owned());
+        }
+        if entry.confirmed_missing {
+            known.removed.insert(id);
+        } else {
+            present.insert(id);
+        }
+    }
+    known.removed.retain(|id| !present.contains(id));
+    known
+}
+
 pub(crate) struct History {
     store: Store,
     ledger: Ledger,

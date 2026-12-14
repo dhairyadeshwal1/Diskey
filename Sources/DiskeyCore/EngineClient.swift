@@ -87,10 +87,12 @@ public struct EngineResponse: Decodable {
     public let uninstallReceipt: EngineUninstallReceipt?
     public let uninstallRecords: [EngineUninstallRecord]?
     public let uninstallRecord: EngineUninstallRecord?
+    public let leftoverReport: EngineLeftoverReport?
 }
 
 public enum EngineCommand {
     case inspectApp(String), uninstall, prepare([Int]), quarantine, cancelPlan, recovery, restore(String), trash(String), rescan
+    case leftovers, prepareLeftovers([String]), removeLeftovers
 
     fileprivate var object: [String: Any] {
         switch self {
@@ -103,6 +105,9 @@ public enum EngineCommand {
         case .restore(let id): return ["op": "restore", "id": id]
         case .trash(let id): return ["op": "trash", "id": id]
         case .rescan: return ["op": "rescan"]
+        case .leftovers: return ["op": "leftovers"]
+        case .prepareLeftovers(let paths): return ["op": "prepare_leftovers", "paths": paths]
+        case .removeLeftovers: return ["op": "remove_leftovers"]
         }
     }
 }

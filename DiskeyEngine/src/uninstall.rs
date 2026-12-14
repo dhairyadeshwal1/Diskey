@@ -13,7 +13,9 @@ use crate::{
     NativeSnapshot, ScanLimits, ScanOptions,
 };
 
+mod leftovers;
 mod recovery;
+pub use leftovers::{LeftoverGroup, LeftoverPlan, LeftoverReport};
 pub use recovery::{UninstallReceipt, UninstallRecord};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -58,6 +60,7 @@ pub struct UninstallSession {
     inventory: UninstallInventory,
     pub list: ApplicationList,
     pub report: Option<UninstallReport>,
+    pub leftovers: Option<LeftoverReport>,
 }
 
 struct UninstallInventory {
@@ -183,6 +186,7 @@ impl UninstallSession {
             inventory,
             list: ApplicationList { apps, issues },
             report: None,
+            leftovers: None,
         })
     }
 

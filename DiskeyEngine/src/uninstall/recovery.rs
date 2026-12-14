@@ -263,45 +263,7 @@ pub(super) fn execute(
                     ));
                 }
             }
-            let source = Root::open(&item.root)?;
-            let parent = open_parent(&source, &item.relative)?;
-            let current = fs::statat(
-                &parent,
-                item.relative.file_name().unwrap(),
-                AtFlags::SYMLINK_NOFOLLOW,
-            )?;
-            if identity(&current) != item.snapshot.identity {
-                return Err(io::Error::other("Item changed immediately before removal"));
-            }
-            write(&store, &record)?;
-            fs::renameat_with(
-                &parent,
-                item.relative.file_name().unwrap(),
-                &store.fd,
-                record.stored.file_name().unwrap(),
-                RenameFlags::NOREPLACE,
-            )?;
-            fs::fsync(&parent)?;
-            fs::fsync(&store.fd)?;
-            if let Err(error) = verify_stored(&home, &record, &plan.options.limits) {
-                let rollback = fs::renameat_with(
-                    &store.fd,
-                    record.stored.file_name().unwrap(),
-                    &parent,
-                    item.relative.file_name().unwrap(),
-                    RenameFlags::NOREPLACE,
-                );
-                fs::fsync(&parent)?;
-                fs::fsync(&store.fd)?;
-                if rollback.is_err() {
-                    record.state = "recovery_required".into();
-                }
-                return Err(error);
-            }
-            record.state = "removed".into();
-            record.detail = "Kept in Diskey Recovery; disk space has not yet been freed".into();
-            write(&store, &record)?;
-            Ok(())
+            stage(&home, &store, item, &mut record, &plan.options.limits)
         })();
         if let Err(error) = result {
             receipt.interrupted = true;
@@ -320,6 +282,152 @@ pub(super) fn execute(
         }
         receipt.records.push(record);
     }
+    Ok(receipt)
+}
+
+fn stage(
+    home: &Root,
+    store: &Store,
+    item: &UninstallItem,
+    record: &mut UninstallRecord,
+    limits: &ScanLimits,
+) -> io::Result<()> {
+    let source = Root::open(&item.root)?;
+    let parent = open_parent(&source, &item.relative)?;
+    let current = fs::statat(
+        &parent,
+        item.relative.file_name().unwrap(),
+        AtFlags::SYMLINK_NOFOLLOW,
+    )?;
+    if identity(&current) != item.snapshot.identity {
+        return Err(io::Error::other("Item changed immediately before removal"));
+    }
+    write(store, record)?;
+    fs::renameat_with(
+        &parent,
+        item.relative.file_name().unwrap(),
+        &store.fd,
+        record.stored.file_name().unwrap(),
+        RenameFlags::NOREPLACE,
+    )?;
+    fs::fsync(&parent)?;
+    fs::fsync(&store.fd)?;
+    if let Err(error) = verify_stored(home, record, limits) {
+        let rollback = fs::renameat_with(
+            &store.fd,
+            record.stored.file_name().unwrap(),
+            &parent,
+            item.relative.file_name().unwrap(),
+            RenameFlags::NOREPLACE,
+        );
+        fs::fsync(&parent)?;
+        fs::fsync(&store.fd)?;
+        if rollback.is_err() {
+            record.state = "recovery_required".into();
+        }
+        return Err(error);
+    }
+    record.state = "removed".into();
+    record.detail = "Kept in Diskey Recovery; disk space has not yet been freed".into();
+    write(store, record)?;
+    Ok(())
+}
+
+pub(super) fn execute_leftovers(
+    plan: LeftoverPlan,
+    provider: &dyn NativeProvider,
+    cancellation: Cancellation,
+) -> io::Result<UninstallReceipt> {
+    let home = Root::open(&plan.options.home)?;
+    let store = Store::open_at(&home, Path::new(RECOVERY))?;
+    let home_identity = identity(&fs::fstat(&home.fd)?);
+    if plan
+        .groups
+        .iter()
+        .flat_map(|g| &g.items)
+        .any(|i| i.snapshot.identity.device != home_identity.device)
+    {
+        return Err(io::Error::other(
+            "Leftovers must be on the same volume as your home for recoverable removal",
+        ));
+    }
+    let mut receipt = UninstallReceipt {
+        records: Vec::new(),
+        preserved: Vec::new(),
+        interrupted: false,
+    };
+    for group in &plan.groups {
+        let batch = new_id();
+        let mut checked = false;
+        for item in &group.items {
+            let id = new_id();
+            let mut record = UninstallRecord {
+                stored: Path::new(RECOVERY).join(format!("{id}.item")),
+                id,
+                batch: batch.clone(),
+                app_name: group.name.clone(),
+                original: item.candidate.path.clone(),
+                state: "prepared".into(),
+                detail: String::new(),
+                created_at: now(),
+                root: item.root.clone(),
+                relative: item.relative.clone(),
+                home_identity: home_identity.clone(),
+                root_identity: item.root_identity.clone(),
+                parents: item.parents.clone(),
+                identity: item.snapshot.identity.clone(),
+                digest: item.snapshot.digest.clone(),
+            };
+            let result = (|| -> io::Result<()> {
+                if cancellation.is_cancelled() {
+                    return Err(io::Error::other("Removal cancelled"));
+                }
+                if receipt.interrupted {
+                    return Err(io::Error::other(
+                        "Kept because an earlier item needs manual review",
+                    ));
+                }
+                if !checked {
+                    let activity = provider.collect(
+                        &NativeRequest {
+                            paths: Vec::new(),
+                            identifiers: group.identifiers.clone(),
+                            home: home.path.clone(),
+                            known_paths: Vec::new(),
+                            activity_only: false,
+                        },
+                        &cancellation,
+                    )?;
+                    if !leftovers::unclaimed(&group.identifiers, &activity) {
+                        return Err(io::Error::other(
+                            "An app now claims these files or could not be checked; they were kept",
+                        ));
+                    }
+                    checked = true;
+                }
+                verify_item(item, &plan.options.limits, &cancellation)?;
+                stage(&home, &store, item, &mut record, &plan.options.limits)
+            })();
+            if let Err(error) = result {
+                if record.state == "recovery_required" {
+                    receipt.interrupted = true;
+                    record.detail = format!(
+                        "Source changed during removal. Files were preserved in recovery and need manual review: {error}"
+                    );
+                } else if home.entry_type(&record.stored).is_ok() {
+                    receipt.interrupted = true;
+                    record.state = "removed".into();
+                    record.detail = format!("Move completed, but further work stopped: {error}");
+                } else {
+                    record.state = "kept".into();
+                    record.detail = error.to_string();
+                }
+                write(&store, &record)?;
+            }
+            receipt.records.push(record);
+        }
+    }
+    receipt.interrupted |= cancellation.is_cancelled();
     Ok(receipt)
 }
 

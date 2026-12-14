@@ -4,7 +4,7 @@ import Darwin
 import DiskeyCore
 
 enum Tool {
-    case search, cleanup, applications, duplicates
+    case search, cleanup, applications, duplicates, leftovers
 }
 
 @MainActor
@@ -16,6 +16,7 @@ final class DiskeySession: ObservableObject {
     let explorer: ScanModel
     let applications: ApplicationsModel
     let duplicates: DuplicatesModel
+    let leftovers: LeftoversModel
     private let monitor: any ChangeMonitoring
     private let store: SnapshotStore?
     private let saver: SnapshotSaver?
@@ -34,7 +35,7 @@ final class DiskeySession: ObservableObject {
     }
 
     init(coordinator: ScanCoordinator, search: FileSearchModel, storage: StorageReviewModel, cleanup: EngineReviewModel,
-         explorer: ScanModel, applications: ApplicationsModel, duplicates: DuplicatesModel? = nil, monitor: any ChangeMonitoring, store: SnapshotStore?,
+         explorer: ScanModel, applications: ApplicationsModel, duplicates: DuplicatesModel? = nil, leftovers: LeftoversModel? = nil, monitor: any ChangeMonitoring, store: SnapshotStore?,
          keepsResults: @escaping @Sendable () -> Bool = { true }) {
         self.coordinator = coordinator
         self.search = search
@@ -43,10 +44,12 @@ final class DiskeySession: ObservableObject {
         self.explorer = explorer
         self.applications = applications
         self.duplicates = duplicates ?? DuplicatesModel(coordinator: coordinator)
+        self.leftovers = leftovers ?? LeftoversModel(coordinator: coordinator)
         self.monitor = monitor
         self.store = store
         saver = store.map { SnapshotSaver(store: $0, enabled: keepsResults) }
         self.duplicates.didMutate = { [weak self] in self?.filesChanged($0, from: .duplicates) }
+        self.leftovers.didMutate = { [weak self] in self?.filesChanged($0, from: .leftovers) }
         applications.didMutate = { [weak self] in self?.filesChanged($0, from: .applications) }
         search.didMutate = { [weak self] in self?.filesChanged($0, from: .search) }
         cleanup.didMutate = { [weak self] in self?.filesChanged($0, from: .cleanup) }
@@ -91,6 +94,7 @@ final class DiskeySession: ObservableObject {
     func filesChanged(_ paths: [String], from source: Tool? = nil) {
         // Any change can create or break a duplicate group, so its results always start over.
         duplicates.invalidate()
+        if source != .leftovers { leftovers.filesChanged(paths) }
         guard !paths.isEmpty else {
             applications.invalidate()
             storage.invalidate(discard: true)
@@ -116,10 +120,12 @@ final class DiskeySession: ObservableObject {
         if !storage.scanning { storage.refresh(storage.includeOtherStorage) }
         cleanup.rescan()
         applications.ensure()
+        leftovers.ensure()
     }
 
     private func environmentChanged() {
         applications.invalidate()
+        leftovers.invalidate()
         duplicates.invalidate()
         storage.invalidate(discard: true)
         explorer.invalidateResults()
@@ -245,6 +251,7 @@ final class DiskeySession: ObservableObject {
         explorer.cancel()
         cleanup.stop()
         applications.stop()
+        leftovers.stop()
         duplicates.shutdown()
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)

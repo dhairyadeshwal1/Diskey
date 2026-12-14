@@ -2,11 +2,12 @@ import AppKit
 import SwiftUI
 
 private enum Destination: String, CaseIterable, Identifiable {
-    case overview, applications, cleanup, systemData, explorer, duplicates, search, trash
+    case overview, applications, leftovers, cleanup, systemData, explorer, duplicates, search, trash
     var id: String { rawValue }
     var title: String {
         switch self {
         case .applications: return "Applications"
+        case .leftovers: return "Leftovers"
         case .overview: return "Overview"
         case .cleanup: return "Cleanup"
         case .systemData: return "System Data"
@@ -19,6 +20,7 @@ private enum Destination: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .applications: return "square.grid.2x2"
+        case .leftovers: return "app.dashed"
         case .overview: return "internaldrive"
         case .cleanup: return "sparkles"
         case .systemData: return "externaldrive"
@@ -43,6 +45,7 @@ struct WorkspaceView: View {
                     navigationRow(.cleanup)
                     navigationRow(.systemData)
                     navigationRow(.applications)
+                    navigationRow(.leftovers)
                 }
                 Section("Files") {
                     navigationRow(.explorer)
@@ -71,6 +74,8 @@ struct WorkspaceView: View {
                                      scan: session.scanEverything) { destination = $0 }
                     case .applications:
                         ApplicationsView(model: session.applications)
+                    case .leftovers:
+                        LeftoversView(model: session.leftovers)
                     case .cleanup:
                         EngineReview(model: session.cleanup)
                     case .systemData:
@@ -148,6 +153,8 @@ private struct OverviewView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("More tools").font(.headline)
                     VStack(spacing: 0) {
+                        toolRow(.leftovers, description: "Clear files left behind by apps you’ve already removed.")
+                        Divider().padding(.leading, 66)
                         toolRow(.explorer, description: "See what’s taking up space, folder by folder.")
                         Divider().padding(.leading, 66)
                         toolRow(.duplicates, description: "Find identical copies of files across your Mac.")

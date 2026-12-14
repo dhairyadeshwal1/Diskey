@@ -41,6 +41,26 @@ public struct EngineUninstallCandidate: Decodable, Identifiable {
     }
 }
 
+public struct EngineLeftoverGroup: Decodable, Identifiable {
+    public var id: String { bundleId }
+    public let bundleId: String
+    public let name: String
+    public let seenInstalled: Bool
+    public let candidates: [EngineUninstallCandidate]
+
+    public var removable: [EngineUninstallCandidate] { candidates.filter(\.eligible) }
+    public var removableBytes: UInt64 {
+        removable.reduce(0) { $0.addingReportingOverflow($1.measurement.logicalBytes).partialValue }
+    }
+    public var keptReason: String? { removable.isEmpty ? candidates.compactMap(\.keptReason).first : nil }
+}
+
+public struct EngineLeftoverReport: Decodable {
+    public let groups: [EngineLeftoverGroup]
+    public let issues: [String]
+    public let scannedAt: UInt64
+}
+
 public struct EngineUninstallReport: Decodable {
     public let app: EngineApplication
     public let candidates: [EngineUninstallCandidate]
@@ -67,4 +87,8 @@ public struct EngineUninstallReceipt: Decodable {
     public let records: [EngineUninstallRecord]
     public let preserved: [EngineUninstallCandidate]?
     public let interrupted: Bool
+
+    public init(records: [EngineUninstallRecord], preserved: [EngineUninstallCandidate]?, interrupted: Bool) {
+        self.records = records; self.preserved = preserved; self.interrupted = interrupted
+    }
 }

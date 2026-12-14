@@ -381,6 +381,9 @@ enum UninstallRequest {
     Restore { id: String },
     Trash { id: String },
     Rescan,
+    Leftovers,
+    PrepareLeftovers { paths: Vec<PathBuf> },
+    RemoveLeftovers,
     Quit,
 }
 
@@ -394,6 +397,7 @@ fn uninstall_session(mut options: ScanOptions, native: NativeBridge) -> io::Resu
     let mut session = UninstallSession::new(&options, Cancellation::default())?;
     emit(serde_json::json!({"event": "applications", "applications": session.list}))?;
     let mut plan: Option<UninstallPlan> = None;
+    let mut leftover_plan: Option<diskey_engine::LeftoverPlan> = None;
     let mut input = io::stdin().lock();
     loop {
         let mut line = Vec::new();
@@ -432,12 +436,36 @@ fn uninstall_session(mut options: ScanOptions, native: NativeBridge) -> io::Resu
                 }
                 UninstallRequest::CancelPlan => {
                     plan = None;
+                    leftover_plan = None;
                     Ok(serde_json::json!({"event": "cancelled"}))
                 }
                 UninstallRequest::Rescan => {
                     plan = None;
                     session = UninstallSession::new(&options, Cancellation::default())?;
                     Ok(serde_json::json!({"event": "applications", "applications": session.list}))
+                }
+                UninstallRequest::Leftovers => {
+                    leftover_plan = None;
+                    session = UninstallSession::new(&options, Cancellation::default())?;
+                    Ok(
+                        serde_json::json!({"event": "leftovers", "leftover_report": session.find_leftovers(&native, Cancellation::default())?}),
+                    )
+                }
+                UninstallRequest::PrepareLeftovers { paths } => {
+                    leftover_plan = None;
+                    let prepared =
+                        session.prepare_leftovers(&paths, &native, Cancellation::default())?;
+                    let response = serde_json::json!({"event": "plan", "uninstall_candidates": prepared.candidates()});
+                    leftover_plan = Some(prepared);
+                    Ok(response)
+                }
+                UninstallRequest::RemoveLeftovers => {
+                    let prepared = leftover_plan
+                        .take()
+                        .ok_or_else(|| io::Error::other("Review a removal plan first"))?;
+                    let receipt = prepared.execute(&native, Cancellation::default())?;
+                    session.leftovers = None;
+                    Ok(serde_json::json!({"event": "uninstalled", "uninstall_receipt": receipt}))
                 }
                 UninstallRequest::Recovery => Ok(
                     serde_json::json!({"event": "recovery", "uninstall_records": UninstallSession::recovery(&options)?}),
@@ -466,6 +494,7 @@ fn uninstall_session(mut options: ScanOptions, native: NativeBridge) -> io::Resu
             }
             Err(error) => {
                 plan = None;
+                leftover_plan = None;
                 emit(serde_json::json!({"event": "error", "message": error.to_string()}))?;
             }
         }

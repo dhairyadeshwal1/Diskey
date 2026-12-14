@@ -28,6 +28,6 @@ pub use storage::{StorageItem, StorageOptions, StorageReport};
 
 mod uninstall;
 pub use uninstall::{
-    ApplicationList, UninstallApp, UninstallCandidate, UninstallPlan, UninstallReceipt,
-    UninstallRecord, UninstallReport, UninstallSession,
+    ApplicationList, LeftoverGroup, LeftoverPlan, LeftoverReport, UninstallApp, UninstallCandidate,
+    UninstallPlan, UninstallReceipt, UninstallRecord, UninstallReport, UninstallSession,
 };
