@@ -29,7 +29,7 @@ struct TrashReview: View {
                         .monospacedDigit()
                 }
             }.font(.callout).foregroundStyle(.secondary)
-            if let notice { Text(notice).textSelection(.enabled) }
+            if let notice { Notice(text: notice) }
             if busy {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let loadError {
@@ -56,8 +56,8 @@ struct TrashReview: View {
                 QuietState(symbol: "trash", title: "Your Trash is empty", detail: "Items you move to Trash will appear here for a final review.")
             } else {
                 List(items) { item in
-                    HStack(spacing: 10) {
-                        FileIcon(url: item.url, size: 24)
+                    HStack(spacing: 12) {
+                        FileIcon(url: item.url, size: 28)
                         Text(item.url.lastPathComponent)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -67,17 +67,14 @@ struct TrashReview: View {
                             Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
                                 .foregroundStyle(.secondary).monospacedDigit()
                         }
-                        Button { NSWorkspace.shared.activateFileViewerSelecting([item.url]) } label: {
-                            Image(systemName: "arrow.up.forward.square")
-                        }.buttonStyle(.borderless).help("Show in Finder")
-                            .accessibilityLabel("Show \(item.url.lastPathComponent) in Finder")
+                        RevealButton(url: item.url)
                         Button("Delete Permanently…") {
                             pending = item
                             confirming = true
                         }
                         .accessibilityLabel("Delete \(item.url.lastPathComponent) permanently")
-                    }
-                }
+                    }.padding(.vertical, 4)
+                }.cardList()
             }
         }
         .padding(28)

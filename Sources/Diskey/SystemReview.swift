@@ -52,23 +52,16 @@ struct SystemReview: View {
             Toggle("Scan other Library storage", isOn: $model.includeOtherStorage)
                 .toggleStyle(.checkbox)
                 .onChange(of: model.includeOtherStorage) { _ in model.scrollOffset = 0; model.refresh(model.includeOtherStorage) }
-            if model.scanning {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(model.progress).lineLimit(1)
-                    Spacer()
-                    Button("Cancel", action: model.cancel)
-                }
-            }
+            if model.scanning { StatusRow(text: model.progress, cancel: model.cancel) }
             if let date = model.scannedAt {
                 LastScanned(date: date, note: model.stale ? (model.scanning ? "Updating" : "Needs refresh") : nil)
             }
-            if model.cancelled { Text("Inspection canceled. Previous results, if any, are retained.").font(.callout) }
-            if let error = model.error { Text(error).foregroundStyle(.secondary) }
+            if model.cancelled { Notice(text: "Inspection canceled. Previous results, if any, are retained.") }
+            if let error = model.error, model.report != nil { Notice(text: error, symbol: "exclamationmark.triangle", tint: .orange) }
             if let report = model.report {
                 Text(report.sizingNote).font(.caption).foregroundStyle(.secondary)
                 if report.budgetExhausted || report.cancelled {
-                    Text("This inspection is incomplete. The results show only the storage that was checked.").foregroundStyle(.orange)
+                    Notice(text: "This inspection is incomplete. The results show only the storage that was checked.", symbol: "exclamationmark.triangle", tint: .orange)
                 }
                 List {
                     Section("Known cache locations · file lengths") {
@@ -83,7 +76,8 @@ struct SystemReview: View {
                                     if !candidate.measurement.complete { Text("Incomplete measurement").font(.caption).foregroundStyle(.secondary) }
                                 }
                                 Spacer()
-                                Text(size(candidate.measurement.logicalBytes)).monospacedDigit()
+                                Text(size(candidate.measurement.logicalBytes)).monospacedDigit().foregroundStyle(.secondary)
+                                RevealButton(url: URL(fileURLWithPath: candidate.path))
                             }.padding(.vertical, 4)
                         }
                     }
@@ -107,6 +101,7 @@ struct SystemReview: View {
                         }
                     }
                 }
+                .cardList()
                 .background(RememberScroll(offset: Binding(get: { model.scrollOffset }, set: { model.scrollOffset = $0 })))
                 Text("Storage inspection does not select anything for removal. Review Cleanup checks current eligibility before moving caches.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -125,14 +120,14 @@ struct SystemReview: View {
     private func storageRow(_ item: EngineStorageItem) -> some View {
         HStack(spacing: 12) {
             FileIcon(url: URL(fileURLWithPath: item.path), size: 28)
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(item.name).fontWeight(.medium)
                 Text(item.description).font(.callout).foregroundStyle(.secondary)
                 Text(item.path).font(.caption).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle).help(item.path).textSelection(.enabled)
             }
             Spacer()
-            Text("\(size(item.measurement.allocatedBytes))\(item.measurement.complete ? "" : " · Incomplete")").monospacedDigit()
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)]) }.buttonStyle(.bordered)
+            Text("\(size(item.measurement.allocatedBytes))\(item.measurement.complete ? "" : " · Incomplete")").monospacedDigit().foregroundStyle(.secondary)
+            RevealButton(url: URL(fileURLWithPath: item.path))
         }.padding(.vertical, 4)
     }
 

@@ -7,7 +7,7 @@ struct ApplicationsView: View {
     @State private var trashSelection: [EngineUninstallRecord] = []
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 12) {
                 PageHeading(title: "Applications", subtitle: "Remove an app. Review what it leaves behind.") {
                     HStack {
@@ -16,18 +16,21 @@ struct ApplicationsView: View {
                     }.disabled(model.busy != nil)
                 }
                 if let busy = model.busy {
-                    HStack(spacing: 10) { ProgressView().controlSize(.small); Text(busy).font(.callout).foregroundStyle(.secondary); Spacer(); if model.canCancel { Button("Cancel") { model.cancel() } } }
+                    StatusRow(text: busy, cancel: model.canCancel ? { model.cancel() } : nil)
                 } else if model.stale {
-                    Label("Files changed. Refresh the app list or check the selected app again.", systemImage: "arrow.clockwise.circle").font(.callout).foregroundStyle(.secondary)
+                    Notice(text: "Files changed. Refresh the app list or check the selected app again.", symbol: "arrow.clockwise.circle")
                 }
-                if let error = model.error { Label(error, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.red).textSelection(.enabled) }
-            }.padding(24)
-            Divider()
-            HSplitView {
-                applicationList.frame(minWidth: 200, idealWidth: 245, maxWidth: 310)
+                if let error = model.error { Notice(text: error, symbol: "exclamationmark.triangle", tint: .red) }
+            }
+            HStack(spacing: 0) {
+                applicationList.frame(width: 250)
+                Divider()
                 detail.frame(minWidth: 350, maxWidth: .infinity, maxHeight: .infinity)
             }
+            .card()
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
+        .padding(28)
         .task { model.ensure() }
         .onDisappear { model.dismissReview() }
         .sheet(isPresented: Binding(get: { model.plan != nil }, set: { if !$0 { model.dismissReview() } })) { confirmation }
@@ -48,7 +51,7 @@ struct ApplicationsView: View {
                 if !builtIn.isEmpty {
                     Section("Built into macOS") { ForEach(builtIn) { applicationRow($0) } }
                 }
-            }.listStyle(.inset).disabled(model.busy != nil)
+            }.listStyle(.inset).scrollContentBackground(.hidden).disabled(model.busy != nil)
             .overlay {
                 if model.filteredApps.isEmpty && !model.query.isEmpty {
                     Text("No apps match “\(model.query)”").font(.callout).foregroundStyle(.secondary).padding()
@@ -176,8 +179,7 @@ struct ApplicationsView: View {
                 Text(item.keptReason ?? item.evidence).font(.caption).foregroundStyle(item.eligible ? Color.secondary : Color.orange)
                 if item.eligible && !item.recommended { Text(item.consequences).font(.caption).foregroundStyle(.secondary) }
             }
-            Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)]) } label: { Image(systemName: "arrow.up.forward.square") }
-                .buttonStyle(.borderless).help("Reveal in Finder").accessibilityLabel("Reveal \(item.path) in Finder")
+            RevealButton(url: URL(fileURLWithPath: item.path))
         }
     }
 
@@ -213,8 +215,8 @@ struct ApplicationsView: View {
                 Button("Done") { model.recovery = nil }.keyboardShortcut(.cancelAction).disabled(model.busy != nil)
             }
             Text("Restore never overwrites existing files. Items moved to Trash remain restorable here until they are removed from Trash.").foregroundStyle(.secondary)
-            if let busy = model.busy { HStack { ProgressView().controlSize(.small); Text(busy).font(.callout) } }
-            if let error = model.error { Text(error).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
+            if let busy = model.busy { StatusRow(text: busy) }
+            if let error = model.error { Notice(text: error, symbol: "exclamationmark.triangle", tint: .red) }
             if model.recovery?.isEmpty == true { Text("No applications have been removed with Diskey.").foregroundStyle(.secondary); Spacer() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
@@ -254,8 +256,7 @@ struct ApplicationsView: View {
 
     private var recoveryBatches: [String] { (model.recovery ?? []).reduce(into: [String]()) { if !$0.contains($1.batch) { $0.append($1.batch) } } }
     private func notice(_ text: String, symbol: String) -> some View {
-        Label(text, systemImage: symbol).font(.callout).padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+        Notice(text: text, symbol: symbol, tint: .accentColor)
     }
     private func selectedSize(_ report: EngineUninstallReport) -> String {
         formattedBytes(totalBytes(report.candidates.filter { model.selected.contains($0.path) }.map(\.measurement.allocatedBytes)))

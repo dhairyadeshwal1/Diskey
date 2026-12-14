@@ -31,6 +31,69 @@ struct ShareBar: View {
     }
 }
 
+extension View {
+    func card(radius: CGFloat = 12) -> some View {
+        background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.primary.opacity(0.07)))
+    }
+
+    /// A list drawn as one rounded panel instead of a square-edged table.
+    func cardList() -> some View {
+        listStyle(.inset)
+            .scrollContentBackground(.hidden)
+            .background(Color(nsColor: .controlBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.07)))
+    }
+}
+
+struct StatusRow: View {
+    let text: String
+    var cancelTitle = "Cancel"
+    var cancel: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text(text).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).monospacedDigit()
+            Spacer(minLength: 8)
+            if let cancel { Button(cancelTitle, action: cancel) }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .card(radius: 10)
+    }
+}
+
+struct Notice: View {
+    let text: String
+    var symbol = "info.circle"
+    var tint: Color = .secondary
+
+    var body: some View {
+        Label {
+            Text(text).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(tint)
+        }
+        .font(.callout)
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+struct RevealButton: View {
+    let url: URL
+
+    var body: some View {
+        Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
+            Image(systemName: "arrow.up.forward.square")
+        }
+        .buttonStyle(.borderless).help("Show in Finder")
+        .accessibilityLabel("Show \(url.lastPathComponent) in Finder")
+    }
+}
+
 struct PageHeading<Actions: View>: View {
     let title: String
     let subtitle: String

@@ -133,19 +133,12 @@ struct DuplicatesView: View {
                     .toggleStyle(.checkbox)
                     .help("Hidden folders mostly hold app and developer tool files. Removing copies there can break those tools.")
             }.disabled(model.scanning)
-            if model.scanning {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(model.progress).lineLimit(1).monospacedDigit()
-                    Spacer()
-                    Button("Cancel", action: model.cancel)
-                }
-            }
+            if model.scanning { StatusRow(text: model.progress, cancel: model.cancel) }
             if let date = model.scannedAt {
                 LastScanned(date: date, note: model.stale ? "Needs refresh" : model.scope != model.settings ? "Scan again to apply new options" : nil)
             }
-            if model.cancelled { Text("Search canceled. Previous results, if any, are retained.").font(.callout) }
-            if let notice = model.notice { Text(notice).font(.callout).textSelection(.enabled) }
+            if model.cancelled { Notice(text: "Search canceled. Previous results, if any, are retained.") }
+            if let notice = model.notice { Notice(text: notice) }
             if let report = model.value {
                 results(report)
             } else if let error = model.error {
@@ -183,8 +176,7 @@ struct DuplicatesView: View {
         let groups = model.groups
         let issues = notable(report)
         if missedOwnFiles(report) {
-            Text("Some locations couldn’t be checked. Results include only the files Diskey could read.")
-                .font(.callout).foregroundStyle(.orange)
+            Notice(text: "Some locations couldn’t be checked. Results include only the files Diskey could read.", symbol: "exclamationmark.triangle", tint: .orange)
         }
         if groups.isEmpty {
             QuietState(symbol: "checkmark.circle", title: "No duplicates found",
@@ -219,7 +211,7 @@ struct DuplicatesView: View {
                         if hidden > 0 { Text("\(hidden.formatted()) additional issues omitted.").font(.caption) }
                     }
                 }
-            }
+            }.cardList()
             HStack {
                 Text("Sizes are file lengths. Copies that share storage (APFS clones) can free less space than shown.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -251,7 +243,7 @@ struct DuplicatesView: View {
             }
             Spacer()
             Text("Modified \(modified.formatted(date: .abbreviated, time: .omitted))").font(.caption).foregroundStyle(.secondary)
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }.buttonStyle(.bordered)
-        }.padding(.vertical, 2)
+            RevealButton(url: url)
+        }.padding(.vertical, 4)
     }
 }

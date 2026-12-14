@@ -247,14 +247,7 @@ struct EngineReview: View {
             if let date = model.scannedAt {
                 LastScanned(date: date, note: model.stale ? (model.busy != nil ? "Updating" : "Scan again before cleanup") : nil)
             }
-            if let busy = model.busy {
-                HStack(spacing: 12) {
-                    ProgressView().controlSize(.small)
-                    Text(busy).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                    Spacer()
-                    Button("Stop") { model.stop() }
-                }
-            }
+            if let busy = model.busy { StatusRow(text: busy, cancelTitle: "Stop") { model.stop() } }
             if let report = model.report {
                 reportView(report)
             } else if let receipt = model.receipt {
@@ -291,9 +284,7 @@ struct EngineReview: View {
                     Text(abbreviatedPath(item.original)).lineLimit(1).truncationMode(.middle).help(item.original)
                     Text(item.detail).font(.caption).foregroundStyle(.secondary)
                 }.padding(.vertical, 4)
-            }.listStyle(.inset)
-            .clipShape(RoundedRectangle(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.08)))
+            }.cardList()
             HStack {
                 Button("Open Recovery") { model.showRecovery() }.disabled(model.busy != nil)
                 Spacer()
@@ -318,9 +309,7 @@ struct EngineReview: View {
                     Spacer()
                     Text(formattedBytes(candidate.measurement.logicalBytes)).monospacedDigit().foregroundStyle(.secondary)
                 }.padding(.vertical, 3)
-            }.listStyle(.inset)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.08)))
+            }.cardList()
             HStack {
                 Text("Total \(formattedBytes(totalBytes(plan.map(\.measurement.logicalBytes))))").font(.headline).monospacedDigit()
                 Spacer()
@@ -341,8 +330,8 @@ struct EngineReview: View {
             }
             Text("Restore never replaces an existing file. Items in Trash can only be restored while they still exist there. Moving an item to Trash doesn’t permanently delete it.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if let busy = model.busy { HStack { ProgressView().controlSize(.small); Text(busy).font(.callout).foregroundStyle(.secondary) } }
-            if let error = model.error { Label(error, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.red).textSelection(.enabled) }
+            if let busy = model.busy { StatusRow(text: busy) }
+            if let error = model.error { Notice(text: error, symbol: "exclamationmark.triangle", tint: .red) }
             if model.recovery?.isEmpty == true {
                 QuietState(symbol: "clock.arrow.circlepath", title: "No recovery items", detail: "Caches moved to Recovery will appear here so you can restore them or move them to Trash.")
             } else {
@@ -354,13 +343,11 @@ struct EngineReview: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button { NSWorkspace.shared.activateFileViewerSelecting([FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(item.stored)]) } label: {
-                            Image(systemName: "arrow.up.forward.square")
-                        }.buttonStyle(.borderless).help("Show in Finder").accessibilityLabel("Show \(item.original) in Finder")
+                        RevealButton(url: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(item.stored))
                         if item.canRestore { Button("Restore") { model.restore(item.id) }.disabled(model.busy != nil) }
                         if item.state == "quarantined" { Button("Move to Trash…") { confirmTrash = item }.disabled(model.busy != nil) }
                     }.padding(.vertical, 4)
-                }.listStyle(.inset)
+                }.cardList()
             }
         }.padding(24).frame(width: 720, height: 480)
         .alert("Move this recovery item to macOS Trash?", isPresented: Binding(get: { confirmTrash != nil }, set: { if !$0 { confirmTrash = nil } })) {
@@ -378,12 +365,10 @@ struct EngineReview: View {
 
     @ViewBuilder private func reportView(_ report: EngineReport) -> some View {
         if report.budgetExhausted || report.cancelled {
-            Label("Incomplete scan. Cleanup is unavailable until a complete scan finishes.", systemImage: "exclamationmark.triangle")
-                .font(.callout).foregroundStyle(.orange)
+            Notice(text: "Incomplete scan. Cleanup is unavailable until a complete scan finishes.", symbol: "exclamationmark.triangle", tint: .orange)
         }
         if report.inventory?.readable == false {
-            Label("Some apps couldn’t be checked. Possible leftovers may be missing from these results.", systemImage: "info.circle")
-                .font(.callout).foregroundStyle(.secondary)
+            Notice(text: "Some apps couldn’t be checked. Possible leftovers may be missing from these results.")
         }
         HStack(spacing: 16) {
             Picker("Show", selection: $model.filter) {
@@ -408,8 +393,8 @@ struct EngineReview: View {
                         .buttonStyle(.borderless).accessibilityLabel("Clear filter")
                 }
             }
-            .padding(7)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
+            .padding(.horizontal, 9).padding(.vertical, 7)
+            .card(radius: 9)
             .frame(maxWidth: 220)
         }
         let visible = filtered(report)
@@ -424,7 +409,7 @@ struct EngineReview: View {
                     } else {
                         List(visible, selection: $model.focused) { candidate in
                             candidateRow(candidate, report: report).tag(candidate.id)
-                        }.listStyle(.inset).frame(minWidth: 300)
+                        }.listStyle(.inset).scrollContentBackground(.hidden).frame(minWidth: 300)
                         .background(RememberScroll(offset: Binding(get: { model.scrollOffset }, set: { model.scrollOffset = $0 })))
                     }
                     Divider()
@@ -441,9 +426,8 @@ struct EngineReview: View {
                         }
                     }.frame(minWidth: 230, idealWidth: 260, maxWidth: 300)
                 }
-                .background(Color(nsColor: .controlBackgroundColor))
-                .clipShape(RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.08)))
+                .card()
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .frame(width: geometry.size.width, height: geometry.size.height)
             }
         }

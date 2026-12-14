@@ -145,15 +145,17 @@ private struct OverviewView: View {
                     tile(.systemData, summary: storageSummary, working: storage.scanning)
                     tile(.applications, summary: applicationsSummary, working: applications.busy != nil)
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("More tools").font(.headline).padding(.bottom, 6)
-                    toolRow(.explorer, description: "See what’s taking up space, folder by folder.")
-                    Divider().padding(.leading, 48)
-                    toolRow(.duplicates, description: "Find identical copies of files across your Mac.")
-                    Divider().padding(.leading, 48)
-                    toolRow(.search, description: "Find files and apps by name, then review them.")
-                    Divider().padding(.leading, 48)
-                    toolRow(.trash, description: "Review items already in your Mac’s Trash.")
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("More tools").font(.headline)
+                    VStack(spacing: 0) {
+                        toolRow(.explorer, description: "See what’s taking up space, folder by folder.")
+                        Divider().padding(.leading, 66)
+                        toolRow(.duplicates, description: "Find identical copies of files across your Mac.")
+                        Divider().padding(.leading, 66)
+                        toolRow(.search, description: "Find files and apps by name, then review them.")
+                        Divider().padding(.leading, 66)
+                        toolRow(.trash, description: "Review items already in your Mac’s Trash.")
+                    }.card(radius: 14)
                 }
                 Label("Scanning doesn’t move or delete your files.", systemImage: "checkmark.shield")
                     .font(.callout).foregroundStyle(.secondary)
@@ -215,9 +217,8 @@ private struct OverviewView: View {
                     .lineLimit(2).frame(maxWidth: .infinity, minHeight: 36, alignment: .topLeading)
             }
             .padding(18)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.07)))
-            .contentShape(RoundedRectangle(cornerRadius: 14))
+            .card(radius: 14)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(item.title): \(summary.value), \(summary.caption)")
@@ -261,8 +262,7 @@ private struct OverviewView: View {
             }
         }
         .padding(24)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.07)))
+        .card(radius: 14)
     }
 
     private func toolRow(_ item: Destination, description: String) -> some View {
@@ -276,7 +276,7 @@ private struct OverviewView: View {
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-            }.padding(.vertical, 9).contentShape(Rectangle())
+            }.padding(.horizontal, 18).padding(.vertical, 11).contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
 

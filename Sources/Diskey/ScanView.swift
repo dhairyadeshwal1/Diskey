@@ -12,20 +12,13 @@ struct ScanView: View {
                 Button("Refresh", action: model.refreshFolder).disabled(model.scope == nil || model.scanning)
                 Button("Choose Folder…", action: model.chooseFolder)
                     .buttonStyle(.borderedProminent)
-            }.padding([.horizontal, .top], 28)
-            if model.scanning {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(model.progress)
-                    Spacer()
-                    Button("Cancel", action: model.cancel)
-                }.padding(.horizontal, 28)
             }
+            if model.scanning { StatusRow(text: model.progress, cancel: model.cancel) }
             if let date = model.scannedAt {
-                LastScanned(date: date, note: model.stale ? (model.scanning ? "Updating" : "Needs refresh") : nil).padding(.horizontal, 28)
+                LastScanned(date: date, note: model.stale ? (model.scanning ? "Updating" : "Needs refresh") : nil)
             }
-            if let error = model.error { Text(error).padding(.horizontal, 28) }
-            if model.cancelled { Text("Scan canceled. Previous results, if any, are retained.").padding(.horizontal, 28) }
+            if let error = model.error { Notice(text: error, symbol: "exclamationmark.triangle", tint: .orange) }
+            if model.cancelled { Notice(text: "Scan canceled. Previous results, if any, are retained.") }
             if let folder = model.folder {
                 results(for: folder)
             } else {
@@ -36,11 +29,12 @@ struct ScanView: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .padding(28)
         .onAppear { model.resume() }
     }
 
     private func results(for folder: ScanItem) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Button(action: model.goBack) {
                     Label("Back", systemImage: "chevron.left")
@@ -51,9 +45,7 @@ struct ScanView: View {
                 Button("Show in Finder", action: model.showInFinder)
                     .keyboardShortcut("r", modifiers: .command)
                 Spacer()
-
             }
-            .padding()
 
             if model.folders.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -68,7 +60,7 @@ struct ScanView: View {
                                 .disabled(index == model.folders.count - 1)
                         }
                     }
-                }.padding(.horizontal).padding(.bottom, 6)
+                }
             }
             HStack(alignment: .firstTextBaseline) {
                 Text(folder.name)
@@ -77,23 +69,16 @@ struct ScanView: View {
                 Spacer()
                 Text(sizeLabel(folder)).monospacedDigit()
             }
-            .padding(.horizontal)
 
             Text("Sizes add up file lengths. The space you could recover may differ.")
-                .foregroundStyle(.secondary)
-                .padding(.horizontal)
-                .padding(.vertical, 6)
+                .font(.callout).foregroundStyle(.secondary)
 
             if let issue = folder.issue {
-                Label(issue, systemImage: "exclamationmark.triangle")
-                    .padding([.horizontal, .bottom])
+                Notice(text: issue, symbol: "exclamationmark.triangle", tint: .orange)
             } else if folder.isIncomplete {
-                Label("Some items couldn’t be measured. Open an incomplete folder or select an item for details.",
-                      systemImage: "exclamationmark.triangle")
-                    .padding([.horizontal, .bottom])
+                Notice(text: "Some items couldn’t be measured. Open an incomplete folder or select an item for details.", symbol: "exclamationmark.triangle", tint: .orange)
             }
 
-            Divider()
             GeometryReader { geometry in
                 HStack(spacing: 0) {
                     if folder.children.isEmpty {
@@ -104,7 +89,7 @@ struct ScanView: View {
                         List(folder.children, selection: $model.selection) { item in
                             row(item, share: folder.bytes > 0 ? Double(item.bytes) / Double(folder.bytes) : 0).tag(item.id)
                         }
-                        .listStyle(.inset)
+                        .listStyle(.inset).scrollContentBackground(.hidden)
                         .background(RememberScroll(offset: Binding(get: { model.scrollOffsets[folder.url] ?? 0 }, set: { model.scrollOffsets[folder.url] = $0 })))
                         .id(folder.id)
                         .frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
@@ -113,7 +98,10 @@ struct ScanView: View {
                     Divider()
                     details(model.selectedItem ?? folder)
                         .frame(minWidth: 240, idealWidth: 280, maxWidth: 300)
-                }.frame(width: geometry.size.width, height: geometry.size.height)
+                }
+                .card()
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .frame(width: geometry.size.width, height: geometry.size.height)
             }
         }
     }

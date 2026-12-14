@@ -25,8 +25,8 @@ struct MacReview: View {
                 }
                 Button("Search", action: submit)
             }
-            .padding(10)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .card(radius: 10)
             HStack {
                 if model.direct {
                     Text("Direct search · \(model.deep.scope?.path ?? "")")
@@ -36,38 +36,29 @@ struct MacReview: View {
                 Spacer()
                 Button("Search Unindexed Locations…", action: model.chooseScope)
             }.font(.callout).foregroundStyle(.secondary)
-            if model.deep.scanning {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(model.deep.progress).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Button("Cancel Scan") { model.deep.cancel() }
-                }
-            }
+            if model.deep.scanning { StatusRow(text: model.deep.progress, cancelTitle: "Cancel Scan") { model.deep.cancel() } }
             if model.direct {
                 if let date = model.deep.scannedAt {
                     LastScanned(date: date, note: "File lengths" + (model.deep.stale ? (model.deep.scanning ? " · Updating" : " · Needs refresh") : ""))
                 }
-                if model.deep.cancelled { Text("Scan canceled. Any previous results are from the earlier scan.").font(.caption) }
-                if let error = model.deep.error { Text(error).foregroundStyle(.secondary) }
+                if model.deep.cancelled { Notice(text: "Scan canceled. Any previous results are from the earlier scan.") }
+                if let error = model.deep.error { Notice(text: error, symbol: "exclamationmark.triangle", tint: .orange) }
                 if let index = model.deep.value, !index.limits.isEmpty {
                     Button("Scan limits (\(index.limits.count))") { limitsOpen = true }
                 }
             }
-            if let notice = model.notice { Text(notice).font(.callout).textSelection(.enabled) }
-            if model.moving { ProgressView("Moving to Trash…").controlSize(.small) }
-            if model.preparing {
-                HStack { ProgressView().controlSize(.small); Text("Checking item…"); Button("Cancel", action: model.cancelReview) }
-            }
-            if model.searching { ProgressView("Searching…").controlSize(.small) }
-            if let error = model.error { Text(error).foregroundStyle(.secondary) }
+            if let notice = model.notice { Notice(text: notice) }
+            if model.moving { StatusRow(text: "Moving to Trash…") }
+            if model.preparing { StatusRow(text: "Checking item…", cancel: model.cancelReview) }
+            if model.searching { StatusRow(text: "Searching…") }
+            if let error = model.error { Notice(text: error, symbol: "exclamationmark.triangle", tint: .orange) }
             if model.items.isEmpty {
                 QuietState(symbol: "magnifyingglass", title: emptyTitle,
                     detail: model.text.isEmpty ? "Search for a file, folder, or app. Choose a folder for a deeper filesystem search." : "Try another name or search a folder directly. Results include only locations this search can access.")
             } else {
                 List(model.items, selection: $model.selection) { item in
                     HStack(spacing: 12) {
-                        FileIcon(url: item.url, size: 24)
+                        FileIcon(url: item.url, size: 28)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(item.url.lastPathComponent).fontWeight(.medium)
                             Text(abbreviatedPath(item.url.path)).font(.caption).foregroundStyle(.secondary)
@@ -76,12 +67,11 @@ struct MacReview: View {
                         Spacer()
                         Text(item.bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
                             .foregroundStyle(.secondary).monospacedDigit()
-                        Button { NSWorkspace.shared.activateFileViewerSelecting([item.url]) } label: {
-                            Image(systemName: "arrow.up.forward.square")
-                        }.buttonStyle(.borderless).help("Show in Finder").accessibilityLabel("Show \(item.url.lastPathComponent) in Finder")
+                        RevealButton(url: item.url)
                         Button("Review…") { model.prepare(item) }.disabled(model.preparing || model.moving)
-                    }.tag(item.id).id(item.id)
+                    }.padding(.vertical, 4).tag(item.id).id(item.id)
                 }
+                .cardList()
                 .background(RememberScroll(offset: Binding(get: { model.scrollOffset }, set: { model.scrollOffset = $0 })))
                 if model.canShowMore {
                     Button("Show more (\(model.items.count) of \(model.total))", action: model.showMore)
@@ -94,11 +84,11 @@ struct MacReview: View {
         .onAppear { model.resume() }
         .onDisappear { model.cancelReview() }
         .sheet(isPresented: $limitsOpen) {
-            VStack(alignment: .leading) {
+            VStack(alignment: .leading, spacing: 12) {
                 Text("Skipped or unreadable locations").font(.headline)
-                List(model.deep.value?.limits ?? [], id: \.self) { Text($0) }
-                Button("Done") { limitsOpen = false }
-            }.padding().frame(width: 540, height: 360)
+                List(model.deep.value?.limits ?? [], id: \.self) { Text($0).font(.callout).textSelection(.enabled) }.cardList()
+                HStack { Spacer(); Button("Done") { limitsOpen = false }.keyboardShortcut(.defaultAction) }
+            }.padding(20).frame(width: 540, height: 360)
         }
         .alert("Move this item to Trash?", isPresented: Binding(get: { model.review != nil }, set: { if !$0 { model.cancelReview() } })) {
             Button("Cancel", role: .cancel, action: model.cancelReview)
