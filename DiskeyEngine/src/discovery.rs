@@ -145,7 +145,10 @@ pub(crate) fn discover(
                     owner_bundle_id: owner.clone(),
                     explanation: format!("{cache} inside a Chromium data directory identified by its metadata markers."),
                     consequences: "Close the owning application and its helpers. Resources or generated code may need downloading or rebuilding. Offline service-worker storage, cookies, and local databases are excluded.".into(),
-                    process_names: Vec::new(),
+                    process_names: owner
+                        .iter()
+                        .filter_map(|_| app.file_name()?.to_str().map(str::to_owned))
+                        .collect(),
                 }));
             }
         }
@@ -161,7 +164,152 @@ pub(crate) fn discover(
             }));
         }
     }
+    targets.extend(app_caches(root, inventory, context));
     targets
+}
+
+/// Developer tools that keep a cache in `~/Library/Caches` under a plain name.
+const TOOL_CACHES: &[(&str, &str, &[&str])] = &[
+    ("electron", "Electron download", &["electron", "node"]),
+    (
+        "electron-builder",
+        "electron-builder",
+        &["electron-builder", "node"],
+    ),
+    ("node-gyp", "node-gyp", &["node-gyp", "node"]),
+    ("typescript", "TypeScript", &["tsserver", "node"]),
+    ("Yarn", "Yarn", &["yarn", "node"]),
+    ("pnpm", "pnpm", &["pnpm", "node"]),
+    ("deno", "Deno", &["deno"]),
+    (
+        "ms-playwright",
+        "Playwright browser",
+        &["playwright", "node"],
+    ),
+    ("uv", "uv package", &["uv", "python", "python3"]),
+    ("go-build", "Go build", &["go"]),
+    ("composer", "Composer", &["composer", "php"]),
+    (
+        "org.carthage.CarthageKit",
+        "Carthage",
+        &["carthage", "xcodebuild"],
+    ),
+    ("Zed", "Zed", &["zed", "Zed"]),
+];
+
+/// Folders that hold sign-in state, security software data, or user data despite living in Caches.
+const KEPT_CACHE_WORDS: &[&str] = &[
+    "account",
+    "icloud",
+    "appleid",
+    "auth",
+    "keychain",
+    "passkit",
+    "password",
+    "bitwarden",
+    "lastpass",
+    "dashlane",
+    "keepass",
+    "yubi",
+    "crowdstrike",
+    "sentinel",
+    "jamf",
+    "eset",
+    "vpn",
+    "docker",
+    "jetbrains",
+    "huggingface",
+    "pypoetry",
+    "ollama",
+];
+
+fn normalized(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
+/// One item per cache folder that a known tool or an installed third-party app owns.
+fn app_caches(
+    root: &Root,
+    inventory: &AppInventory,
+    context: &mut ScanContext,
+) -> Vec<(PathBuf, Rule)> {
+    let apps: Vec<_> = inventory
+        .code
+        .iter()
+        .filter(|code| code.parent_app.is_none() && !protected_bundle_id(&code.bundle_id))
+        .collect();
+    let mut found: Vec<(PathBuf, String, Option<String>, Vec<String>)> = Vec::new();
+    for path in children(root, Path::new("Library/Caches"), context) {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if let Some((_, title, processes)) = TOOL_CACHES.iter().find(|(tool, _, _)| *tool == name) {
+            let processes = processes.iter().map(|p| (*p).to_owned()).collect();
+            found.push((path.clone(), (*title).to_owned(), None, processes));
+            continue;
+        }
+        // Updater downloads are named after their app: "termius-updater", "com.vendor.App.ShipIt".
+        let base = ["-updater", ".ShipIt", ".shipit"]
+            .iter()
+            .find_map(|suffix| name.strip_suffix(suffix))
+            .unwrap_or(name);
+        let owners: Vec<_> = apps
+            .iter()
+            .filter(|code| {
+                code.bundle_id.eq_ignore_ascii_case(base)
+                    || (normalized(base).len() >= 3
+                        && normalized(&code.display_name) == normalized(base))
+            })
+            .collect();
+        if let [owner] = owners[..] {
+            found.push((
+                path.clone(),
+                owner.display_name.clone(),
+                Some(owner.bundle_id.clone()),
+                vec![owner.display_name.clone(), base.to_owned()],
+            ));
+        }
+    }
+    for container in children(root, Path::new("Library/Containers"), context) {
+        let Some(owner) = container
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|id| {
+                apps.iter()
+                    .find(|code| code.bundle_id.eq_ignore_ascii_case(id))
+            })
+        else {
+            continue;
+        };
+        found.push((
+            container.join("Data/Library/Caches"),
+            owner.display_name.clone(),
+            Some(owner.bundle_id.clone()),
+            vec![owner.display_name.clone()],
+        ));
+    }
+    found
+        .into_iter()
+        .filter(|(path, _, _, _)| {
+            let lower = path.to_string_lossy().to_ascii_lowercase();
+            !KEPT_CACHE_WORDS.iter().any(|word| lower.contains(word))
+                && root.entry_type(path).ok() == Some(FileType::Directory)
+        })
+        .map(|(path, name, owner, process_names)| {
+            let rule = Rule {
+                id: format!("app-cache.{}", path.to_string_lossy()),
+                selector: Selector::Exact { path: path.to_string_lossy().into_owned() },
+                owner_bundle_id: owner,
+                explanation: format!("{name} cache. Files it saved to work faster, kept in a standard cache folder."),
+                consequences: format!("Quit {name} first. It may start more slowly or download things again the next time you use it."),
+                process_names,
+            };
+            (path, rule)
+        })
+        .collect()
 }
 
 fn owner_for(path: &Path, inventory: &AppInventory) -> Option<String> {

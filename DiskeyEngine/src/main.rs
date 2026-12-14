@@ -22,6 +22,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("explore") => return explore(arguments).map_err(Into::into),
         Some("storage") => return storage(arguments).map_err(Into::into),
         Some("duplicates") => return duplicates(arguments).map_err(Into::into),
+        Some("projects") => return projects(arguments).map_err(Into::into),
         Some("--help" | "-h") | None => {
             println!(
                 "DiskeyEngine — macOS storage analysis and reversible cleanup\n\nUsage: diskey-engine scan --home PATH --apps PATH [--apps PATH ...]\n       [--native-bridge ABSOLUTE_PATH] [--exclude HOME_RELATIVE_PATH]\n       [--no-leftovers] [--max-entries N] [--remember-ownership]\n\n       diskey-engine explore --root PATH [--duplicates]\n       [--max-content-bytes N] [--max-entries N] [--large-min-bytes N]\n       [--exclude SCOPE_RELATIVE_PATH]\n\n       diskey-engine duplicates --root PATH [--exclude SCOPE_RELATIVE_PATH]\n       [--min-bytes N] [--max-entries N] [--include-hidden]\n\n       diskey-engine storage --home PATH [--shared-library PATH]\n       [--virtual-memory PATH] [--include-other-storage] [--max-entries N]\n\nscan is read-only unless ownership history is explicitly enabled. serve uses the same arguments, requires a native bridge,\nand accepts JSON-lines commands for the app's live review session.\nSaved reports cannot authorize cleanup. No permanent deletion is implemented.\nOn Linux, use macOS-shaped fixtures only."
@@ -30,7 +31,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "Expected 'scan', 'serve', 'uninstall', 'explore', 'storage', 'duplicates', or '--help'".into(),
+                "Expected 'scan', 'serve', 'uninstall', 'explore', 'storage', 'duplicates', 'projects', or '--help'".into(),
             );
         }
     };
@@ -259,6 +260,45 @@ fn explore(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> io::Resul
     }
     let report = DiskeyEngine::new()?.explore(&options, Cancellation::default())?;
     emit(serde_json::to_value(report)?)
+}
+
+/// Read-only search for project build folders. Streams progress, then one `projects` event.
+fn projects(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
+    let result = (|| -> io::Result<diskey_engine::ExplorationReport> {
+        let mut root = None;
+        let mut exclusions = Vec::new();
+        while let Some(argument) = arguments.next() {
+            let mut value = || {
+                arguments
+                    .next()
+                    .ok_or_else(|| io::Error::other("Missing projects argument value"))
+            };
+            match argument.to_str() {
+                Some("--root") => root = Some(PathBuf::from(value()?)),
+                Some("--exclude") => exclusions.push(PathBuf::from(value()?)),
+                _ => return Err(io::Error::other("Unknown projects argument")),
+            }
+        }
+        let mut options = diskey_engine::ExplorerOptions::new(
+            root.ok_or_else(|| io::Error::other("projects requires --root"))?,
+        );
+        options.exclusions = exclusions;
+        options.artifacts_only = true;
+        options.limits.max_entries = 20_000_000;
+        options.progress = Some(diskey_engine::ProgressObserver(std::sync::Arc::new(
+            |progress| {
+                let _ = emit(serde_json::json!({ "event": "progress", "progress": progress }));
+            },
+        )));
+        DiskeyEngine::new()?.explore(&options, Cancellation::default())
+    })();
+    match result {
+        Ok(report) => emit(serde_json::json!({ "event": "projects", "exploration": report })),
+        Err(error) => {
+            emit(serde_json::json!({ "event": "error", "message": error.to_string() }))?;
+            Err(error)
+        }
+    }
 }
 
 /// Read-only duplicate search for the app. Streams progress, then one `duplicates` event.

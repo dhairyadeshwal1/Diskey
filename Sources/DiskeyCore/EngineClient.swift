@@ -12,10 +12,11 @@ public struct EngineCandidate: Codable, Identifiable {
     public var canQuarantine: Bool { kind == "recognized_cache" && risk == "rebuildable" && measurement.complete && activity == "idle" }
 }
 
-public struct EngineMeasurement: Codable {
+public struct EngineMeasurement: Codable, Sendable {
     public let logicalBytes: UInt64
     public let allocatedBytes: UInt64
     public let complete: Bool
+    public var newestModifiedUnixSeconds: Int64?
 }
 
 public struct EngineIssue: Codable, Sendable { public let path: String; public let detail: String; public let kind: String? }
@@ -149,6 +150,16 @@ public final class EngineClient: @unchecked Sendable {
         return try await withTaskCancellationHandler {
             let response = try await start(arguments: request, requiresNative: false)
             guard response.event == "storage", let report = response.storage, report.schemaVersion == 1, report.readOnly else { throw failure("The engine returned an invalid storage inspection report.") }
+            return report
+        } onCancel: { self.stop() }
+    }
+
+    /// Read-only search for build folders that sit beside a project file. Exclusions are relative to `root`.
+    public func findProjects(root: URL, exclusions: [String]) async throws -> EngineExplorationReport {
+        let request = ["projects", "--root", root.path] + exclusions.flatMap { ["--exclude", $0] }
+        return try await withTaskCancellationHandler {
+            let response = try await start(arguments: request, requiresNative: false, endedMessage: "The search ended before a report was returned. Try scanning again.")
+            guard response.event == "projects", let report = response.exploration, report.schemaVersion == 1, report.readOnly, report.projectArtifacts != nil else { throw failure("The engine returned an invalid project report.") }
             return report
         } onCancel: { self.stop() }
     }

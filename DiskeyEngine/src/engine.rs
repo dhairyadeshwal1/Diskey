@@ -191,6 +191,11 @@ impl DiskeyEngine {
                 continue;
             }
             match root.measure(&relative, &mut context) {
+                // Small app caches aren't worth a row.
+                Ok((measurement, _))
+                    if rule.id.starts_with("app-cache.")
+                        && measurement.complete
+                        && measurement.logical_bytes < 1_048_576 => {}
                 Ok((measurement, identity))
                     if measurement.logical_bytes > 0 || !measurement.complete =>
                 {

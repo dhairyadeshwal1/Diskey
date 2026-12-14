@@ -34,6 +34,7 @@ public struct EngineExplorationReport: Decodable, Sendable {
     public let root: String
     public let duplicates: [EngineDuplicateGroup]
     public let omittedDuplicateGroups: UInt64
+    public let projectArtifacts: [EngineProjectArtifact]?
     public let issues: [EngineIssue]
     public let omittedIssueCount: UInt64
     public let visitedEntries: UInt64

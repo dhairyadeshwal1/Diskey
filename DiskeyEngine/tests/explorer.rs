@@ -253,3 +253,67 @@ fn hidden_folders_can_be_skipped_and_reports_are_capped() {
     assert_eq!(report.duplicates[0].files.len(), 3);
     assert_eq!(report.omitted_duplicate_groups, 1);
 }
+
+#[test]
+fn build_folder_search_finds_known_kinds_and_stays_out_of_hidden_tool_folders() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let file = |relative: &str| {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, vec![7; 2048]).unwrap();
+    };
+    file("web/package.json");
+    file("web/node_modules/left-pad/index.js");
+    file("web/node_modules/left-pad/node_modules/nested/index.js");
+    file("web/.next/cache/page");
+    file("app/Package.swift");
+    file("app/.build/debug/app");
+    file("ios/Podfile");
+    file("ios/Pods/Lib/lib.a");
+    file("py/requirements.txt");
+    file("py/venv/pyvenv.cfg");
+    file("py/venv/lib/site.py");
+    file("notes/venv/lib/site.py");
+    file("notes/requirements.txt");
+    file("loose/node_modules/thing/index.js");
+    file("loose/target/output");
+    file(".editor/extensions/plugin/package.json");
+    file(".editor/extensions/plugin/node_modules/dep/index.js");
+
+    let mut options = ExplorerOptions::new(root.clone());
+    options.artifacts_only = true;
+    let report = DiskeyEngine::new()
+        .unwrap()
+        .explore(&options, Cancellation::default())
+        .unwrap();
+    let mut found: Vec<_> = report
+        .project_artifacts
+        .iter()
+        .map(|a| {
+            (
+                a.path.strip_prefix(&root).unwrap().to_str().unwrap(),
+                a.kind.as_str(),
+            )
+        })
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            ("app/.build", "swift_build"),
+            ("ios/Pods", "cocoapods"),
+            ("py/venv", "python_environment"),
+            ("web/.next", "next_build"),
+            ("web/node_modules", "node_dependencies"),
+        ]
+    );
+    assert!(report.large_files.is_empty() && report.duplicates.is_empty());
+    let modules = report
+        .project_artifacts
+        .iter()
+        .find(|a| a.kind == "node_dependencies")
+        .unwrap();
+    assert_eq!(modules.measurement.logical_bytes, 4096);
+    assert_ne!(modules.identity.inode, 0);
+}

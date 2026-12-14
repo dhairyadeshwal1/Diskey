@@ -187,7 +187,7 @@
         "type": "exact",
         "path": ".cargo/registry/cache"
       },
-      "explanation": "Downloaded or built package cache at the tool\u2019s standard location.",
+      "explanation": "Downloaded or built package cache at the tool’s standard location.",
       "consequences": "Finish package operations first. Packages may need downloading or rebuilding; offline installations may no longer work.",
       "process_names": [
         "cargo",
@@ -200,7 +200,7 @@
         "type": "exact",
         "path": ".bun/install/cache"
       },
-      "explanation": "Downloaded or built package cache at the tool\u2019s standard location.",
+      "explanation": "Downloaded or built package cache at the tool’s standard location.",
       "consequences": "Finish package operations first. Packages may need downloading or rebuilding; offline installations may no longer work.",
       "process_names": [
         "bun"
@@ -212,7 +212,7 @@
         "type": "exact",
         "path": ".cache/pip/http-v2"
       },
-      "explanation": "Downloaded or built package cache at the tool\u2019s standard location.",
+      "explanation": "Downloaded or built package cache at the tool’s standard location.",
       "consequences": "Finish package operations first. Packages may need downloading or rebuilding; offline installations may no longer work.",
       "process_names": [
         "pip",
@@ -227,7 +227,7 @@
         "type": "exact",
         "path": ".cache/pip/wheels"
       },
-      "explanation": "Downloaded or built package cache at the tool\u2019s standard location.",
+      "explanation": "Downloaded or built package cache at the tool’s standard location.",
       "consequences": "Finish package operations first. Packages may need downloading or rebuilding; offline installations may no longer work.",
       "process_names": [
         "pip",
@@ -290,6 +290,520 @@
       "process_names": [
         "Spotify",
         "Spotify Helper"
+      ]
+    },
+    {
+      "id": "xcode.device-support.ios",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Developer/Xcode/iOS DeviceSupport"
+      },
+      "owner_bundle_id": "com.apple.dt.Xcode",
+      "explanation": "iOS device support files. Xcode copies these from each device you connect for debugging.",
+      "consequences": "Quit Xcode first. It copies them again the next time you connect a device, which takes a few minutes.",
+      "process_names": [
+        "Xcode",
+        "xcodebuild",
+        "swift",
+        "clang",
+        "clang++",
+        "swift-frontend",
+        "swift-build",
+        "swift-package",
+        "XCBBuildService",
+        "SWBBuildService",
+        "SourceKitService",
+        "Simulator"
+      ]
+    },
+    {
+      "id": "xcode.device-support.watchos",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Developer/Xcode/watchOS DeviceSupport"
+      },
+      "owner_bundle_id": "com.apple.dt.Xcode",
+      "explanation": "watchOS device support files. Xcode copies these from each device you connect for debugging.",
+      "consequences": "Quit Xcode first. It copies them again the next time you connect a device, which takes a few minutes.",
+      "process_names": [
+        "Xcode",
+        "xcodebuild",
+        "swift",
+        "clang",
+        "clang++",
+        "swift-frontend",
+        "swift-build",
+        "swift-package",
+        "XCBBuildService",
+        "SWBBuildService",
+        "SourceKitService",
+        "Simulator"
+      ]
+    },
+    {
+      "id": "xcode.device-support.tvos",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Developer/Xcode/tvOS DeviceSupport"
+      },
+      "owner_bundle_id": "com.apple.dt.Xcode",
+      "explanation": "tvOS device support files. Xcode copies these from each device you connect for debugging.",
+      "consequences": "Quit Xcode first. It copies them again the next time you connect a device, which takes a few minutes.",
+      "process_names": [
+        "Xcode",
+        "xcodebuild",
+        "swift",
+        "clang",
+        "clang++",
+        "swift-frontend",
+        "swift-build",
+        "swift-package",
+        "XCBBuildService",
+        "SWBBuildService",
+        "SourceKitService",
+        "Simulator"
+      ]
+    },
+    {
+      "id": "xcode.device-support.visionos",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Developer/Xcode/visionOS DeviceSupport"
+      },
+      "owner_bundle_id": "com.apple.dt.Xcode",
+      "explanation": "visionOS device support files. Xcode copies these from each device you connect for debugging.",
+      "consequences": "Quit Xcode first. It copies them again the next time you connect a device, which takes a few minutes.",
+      "process_names": [
+        "Xcode",
+        "xcodebuild",
+        "swift",
+        "clang",
+        "clang++",
+        "swift-frontend",
+        "swift-build",
+        "swift-package",
+        "XCBBuildService",
+        "SWBBuildService",
+        "SourceKitService",
+        "Simulator"
+      ]
+    },
+    {
+      "id": "xcode.simulator-caches",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Developer/CoreSimulator/Caches"
+      },
+      "owner_bundle_id": "com.apple.dt.Xcode",
+      "explanation": "Simulator caches. Shared data the iOS Simulator rebuilds on launch.",
+      "consequences": "Quit Xcode and Simulator first. The next simulator launch takes longer.",
+      "process_names": [
+        "Xcode",
+        "xcodebuild",
+        "swift",
+        "clang",
+        "clang++",
+        "swift-frontend",
+        "swift-build",
+        "swift-package",
+        "XCBBuildService",
+        "SWBBuildService",
+        "SourceKitService",
+        "Simulator"
+      ]
+    },
+    {
+      "id": "xcode.app-cache",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Caches/com.apple.dt.Xcode"
+      },
+      "owner_bundle_id": "com.apple.dt.Xcode",
+      "explanation": "Xcode app cache. Downloaded and generated data Xcode recreates as needed.",
+      "consequences": "Quit Xcode first. It may reload or download some data the next time it opens.",
+      "process_names": [
+        "Xcode",
+        "xcodebuild",
+        "swift",
+        "clang",
+        "clang++",
+        "swift-frontend",
+        "swift-build",
+        "swift-package",
+        "XCBBuildService",
+        "SWBBuildService",
+        "SourceKitService",
+        "Simulator"
+      ]
+    },
+    {
+      "id": "xcode.documentation-cache",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Developer/Xcode/DocumentationCache"
+      },
+      "owner_bundle_id": "com.apple.dt.Xcode",
+      "explanation": "Xcode documentation cache. An index Xcode rebuilds for its documentation viewer.",
+      "consequences": "Quit Xcode first. Documentation search is rebuilt the next time you use it.",
+      "process_names": [
+        "Xcode",
+        "xcodebuild",
+        "swift",
+        "clang",
+        "clang++",
+        "swift-frontend",
+        "swift-build",
+        "swift-package",
+        "XCBBuildService",
+        "SWBBuildService",
+        "SourceKitService",
+        "Simulator"
+      ]
+    },
+    {
+      "id": "xcode.previews",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Developer/Xcode/UserData/Previews"
+      },
+      "owner_bundle_id": "com.apple.dt.Xcode",
+      "explanation": "SwiftUI preview data. Simulator state Xcode creates for canvas previews.",
+      "consequences": "Quit Xcode first. Previews take longer to appear the next time.",
+      "process_names": [
+        "Xcode",
+        "xcodebuild",
+        "swift",
+        "clang",
+        "clang++",
+        "swift-frontend",
+        "swift-build",
+        "swift-package",
+        "XCBBuildService",
+        "SWBBuildService",
+        "SourceKitService",
+        "Simulator"
+      ]
+    },
+    {
+      "id": "npm.npx",
+      "selector": {
+        "type": "exact",
+        "path": ".npm/_npx"
+      },
+      "explanation": "npx package cache. Tools that npx downloaded to run once.",
+      "consequences": "Finish package operations first. npx downloads a tool again the next time you run it.",
+      "process_names": [
+        "npm",
+        "node",
+        "pnpm",
+        "yarn",
+        "npx"
+      ]
+    },
+    {
+      "id": "npm.logs",
+      "selector": {
+        "type": "exact",
+        "path": ".npm/_logs"
+      },
+      "explanation": "npm debug logs. Records of past npm commands.",
+      "consequences": "Finish package operations first. Old npm logs are gone; npm writes new ones.",
+      "process_names": [
+        "npm",
+        "node",
+        "pnpm",
+        "yarn",
+        "npx"
+      ]
+    },
+    {
+      "id": "yarn.berry-cache",
+      "selector": {
+        "type": "exact",
+        "path": ".yarn/berry/cache"
+      },
+      "explanation": "Yarn download cache. Packages Yarn keeps to avoid downloading them twice.",
+      "consequences": "Finish package operations first. Future installations may require a network connection.",
+      "process_names": [
+        "npm",
+        "node",
+        "pnpm",
+        "yarn",
+        "npx"
+      ]
+    },
+    {
+      "id": "pnpm.store.library",
+      "selector": {
+        "type": "exact",
+        "path": "Library/pnpm/store"
+      },
+      "explanation": "pnpm package store. Packages pnpm keeps to share between projects.",
+      "consequences": "Finish package operations first. Existing projects keep working; future installations download packages again.",
+      "process_names": [
+        "npm",
+        "node",
+        "pnpm",
+        "yarn",
+        "npx"
+      ]
+    },
+    {
+      "id": "pnpm.store.home",
+      "selector": {
+        "type": "exact",
+        "path": ".pnpm-store"
+      },
+      "explanation": "pnpm package store. Packages pnpm keeps to share between projects.",
+      "consequences": "Finish package operations first. Existing projects keep working; future installations download packages again.",
+      "process_names": [
+        "npm",
+        "node",
+        "pnpm",
+        "yarn",
+        "npx"
+      ]
+    },
+    {
+      "id": "corepack.cache",
+      "selector": {
+        "type": "exact",
+        "path": ".cache/node/corepack"
+      },
+      "explanation": "Corepack cache. Package manager versions Node downloaded.",
+      "consequences": "Finish package operations first. Corepack downloads the package manager again when needed.",
+      "process_names": [
+        "npm",
+        "node",
+        "pnpm",
+        "yarn",
+        "npx"
+      ]
+    },
+    {
+      "id": "puppeteer.browsers",
+      "selector": {
+        "type": "exact",
+        "path": ".cache/puppeteer"
+      },
+      "explanation": "Puppeteer browsers. Browser copies Puppeteer downloaded for automated testing.",
+      "consequences": "Finish test runs first. Puppeteer downloads its browser again the next time it is installed or run.",
+      "process_names": [
+        "node",
+        "chrome",
+        "Google Chrome for Testing"
+      ]
+    },
+    {
+      "id": "prisma.engines",
+      "selector": {
+        "type": "exact",
+        "path": ".cache/prisma"
+      },
+      "explanation": "Prisma engine cache. Database engine files Prisma downloaded.",
+      "consequences": "Finish package operations first. Prisma downloads its engines again the next time it runs.",
+      "process_names": [
+        "npm",
+        "node",
+        "pnpm",
+        "yarn",
+        "npx",
+        "prisma"
+      ]
+    },
+    {
+      "id": "uv.cache",
+      "selector": {
+        "type": "exact",
+        "path": ".cache/uv"
+      },
+      "explanation": "uv package cache. Python packages uv keeps to install faster.",
+      "consequences": "Finish Python installs first. Future installations download packages again.",
+      "process_names": [
+        "pip",
+        "pip3",
+        "python",
+        "python3",
+        "uv",
+        "poetry"
+      ]
+    },
+    {
+      "id": "pre-commit.cache",
+      "selector": {
+        "type": "exact",
+        "path": ".cache/pre-commit"
+      },
+      "explanation": "pre-commit hook cache. Tool environments pre-commit built for your repositories.",
+      "consequences": "Finish commits first. pre-commit rebuilds its environments the next time a hook runs.",
+      "process_names": [
+        "pip",
+        "pip3",
+        "python",
+        "python3",
+        "uv",
+        "poetry",
+        "pre-commit",
+        "git"
+      ]
+    },
+    {
+      "id": "poetry.cache",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Caches/pypoetry/cache"
+      },
+      "explanation": "Poetry download cache. Package data Poetry keeps to install faster.",
+      "consequences": "Finish Python installs first. Future installations download packages again.",
+      "process_names": [
+        "pip",
+        "pip3",
+        "python",
+        "python3",
+        "uv",
+        "poetry"
+      ]
+    },
+    {
+      "id": "poetry.artifacts",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Caches/pypoetry/artifacts"
+      },
+      "explanation": "Poetry package files. Downloaded packages Poetry keeps to install faster.",
+      "consequences": "Finish Python installs first. Future installations download packages again.",
+      "process_names": [
+        "pip",
+        "pip3",
+        "python",
+        "python3",
+        "uv",
+        "poetry"
+      ]
+    },
+    {
+      "id": "cargo.registry-sources",
+      "selector": {
+        "type": "exact",
+        "path": ".cargo/registry/src"
+      },
+      "explanation": "Cargo package sources. Unpacked copies of downloaded Rust packages.",
+      "consequences": "Finish builds first. Cargo unpacks them again on the next build.",
+      "process_names": [
+        "cargo",
+        "rustc",
+        "rust-analyzer"
+      ]
+    },
+    {
+      "id": "cargo.git-checkouts",
+      "selector": {
+        "type": "exact",
+        "path": ".cargo/git/checkouts"
+      },
+      "explanation": "Cargo Git checkouts. Working copies of Rust packages fetched from Git.",
+      "consequences": "Finish builds first. Cargo checks them out again on the next build.",
+      "process_names": [
+        "cargo",
+        "rustc",
+        "rust-analyzer"
+      ]
+    },
+    {
+      "id": "gradle.caches",
+      "selector": {
+        "type": "exact",
+        "path": ".gradle/caches"
+      },
+      "explanation": "Gradle caches. Downloaded libraries and build data Gradle keeps.",
+      "consequences": "Stop Gradle and Android Studio first. The next build downloads libraries again and takes longer.",
+      "process_names": [
+        "gradle",
+        "java",
+        "studio",
+        "Android Studio"
+      ]
+    },
+    {
+      "id": "gradle.wrapper",
+      "selector": {
+        "type": "exact",
+        "path": ".gradle/wrapper/dists"
+      },
+      "explanation": "Gradle versions. Copies of Gradle that projects downloaded.",
+      "consequences": "Stop Gradle and Android Studio first. Each project downloads its Gradle version again on the next build.",
+      "process_names": [
+        "gradle",
+        "java",
+        "studio",
+        "Android Studio"
+      ]
+    },
+    {
+      "id": "dart.pub-cache",
+      "selector": {
+        "type": "exact",
+        "path": ".pub-cache/hosted"
+      },
+      "explanation": "Dart and Flutter packages. Downloaded packages pub keeps to share between projects.",
+      "consequences": "Finish builds first. Run pub get in each project to download its packages again.",
+      "process_names": [
+        "dart",
+        "flutter"
+      ]
+    },
+    {
+      "id": "composer.cache",
+      "selector": {
+        "type": "exact",
+        "path": ".composer/cache"
+      },
+      "explanation": "Composer download cache. PHP packages Composer keeps to install faster.",
+      "consequences": "Finish package operations first. Future installations download packages again.",
+      "process_names": [
+        "composer",
+        "php"
+      ]
+    },
+    {
+      "id": "bundler.cache",
+      "selector": {
+        "type": "exact",
+        "path": ".bundle/cache"
+      },
+      "explanation": "Bundler download cache. Ruby gems Bundler keeps to install faster.",
+      "consequences": "Finish package operations first. Future installations download gems again.",
+      "process_names": [
+        "bundle",
+        "bundler",
+        "ruby",
+        "gem"
+      ]
+    },
+    {
+      "id": "cursor.code-cache",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Application Support/Cursor/CachedData"
+      },
+      "explanation": "Cursor code cache. Generated JavaScript cache used by Cursor.",
+      "consequences": "Quit Cursor first. It starts more slowly the next time.",
+      "process_names": [
+        "Cursor",
+        "Cursor Helper"
+      ]
+    },
+    {
+      "id": "cursor.extension-installers",
+      "selector": {
+        "type": "exact",
+        "path": "Library/Application Support/Cursor/CachedExtensionVSIXs"
+      },
+      "explanation": "Cursor extension installers. Downloaded installers, separate from installed extensions.",
+      "consequences": "Quit Cursor first. Extensions stay installed; installers download again when needed.",
+      "process_names": [
+        "Cursor",
+        "Cursor Helper"
       ]
     }
   ]

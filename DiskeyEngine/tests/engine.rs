@@ -568,3 +568,54 @@ fn cli_requires_explicit_scope_and_outputs_valid_json() {
         .unwrap();
     assert!(!output.status.success());
 }
+
+#[test]
+fn app_caches_are_offered_only_for_installed_apps_and_known_tools() {
+    let fixture = Fixture::new();
+    fixture.app("Editor.app", "com.vendor.editor", false);
+    let big = vec![1u8; 2 * 1024 * 1024];
+    fixture.write("Library/Caches/com.vendor.editor/blob", &big);
+    fixture.write("Library/Caches/editor-updater/pending/update.zip", &big);
+    fixture.write("Library/Caches/electron/download.zip", &big);
+    fixture.write("Library/Caches/node-gyp/headers", b"too small to list");
+    fixture.write("Library/Caches/com.vendor.gone/blob", &big);
+    fixture.write("Library/Caches/SomeSystemThing/blob", &big);
+    fixture.write("Library/Caches/com.apple.Safari/blob", &big);
+    fixture.write("Library/Caches/com.vendor.editor.accounts/blob", &big);
+    fixture.write(
+        "Library/Containers/com.vendor.editor/Data/Library/Caches/blob",
+        &big,
+    );
+    fixture.write(
+        "Library/Containers/com.vendor.gone/Data/Library/Caches/blob",
+        &big,
+    );
+
+    let report = fixture.scan();
+    let home = fixture.home.canonicalize().unwrap();
+    let mut caches: Vec<_> = report
+        .candidates
+        .iter()
+        .filter(|c| c.rule_id.starts_with("app-cache."))
+        .map(|c| c.path.strip_prefix(&home).unwrap().to_str().unwrap())
+        .collect();
+    caches.sort();
+    assert_eq!(
+        caches,
+        [
+            "Library/Caches/com.vendor.editor",
+            "Library/Caches/editor-updater",
+            "Library/Caches/electron",
+            "Library/Containers/com.vendor.editor/Data/Library/Caches",
+        ]
+    );
+    let editor = report
+        .candidates
+        .iter()
+        .find(|c| c.path.ends_with("Library/Caches/com.vendor.editor"))
+        .unwrap();
+    assert_eq!(editor.kind, CandidateKind::RecognizedCache);
+    assert_eq!(editor.owner_bundle_id.as_deref(), Some("com.vendor.editor"));
+    assert!(editor.explanation.starts_with("Editor cache"));
+    assert!(editor.activity_process_names.contains(&"Editor".to_owned()));
+}

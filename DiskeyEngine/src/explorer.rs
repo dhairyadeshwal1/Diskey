@@ -24,6 +24,8 @@ pub struct ExplorerOptions {
     pub skip_hidden: bool,
     /// Report at most this many files across duplicate groups, largest groups first.
     pub max_duplicate_files: usize,
+    /// Look only for project build folders: files are not recorded and hidden folders are not entered.
+    pub artifacts_only: bool,
     pub progress: Option<ProgressObserver>,
 }
 
@@ -39,6 +41,7 @@ impl ExplorerOptions {
             minimum_duplicate_bytes: 1,
             skip_hidden: false,
             max_duplicate_files: usize::MAX,
+            artifacts_only: false,
             progress: None,
         }
     }
@@ -64,6 +67,7 @@ pub struct ProjectArtifact {
     pub project: PathBuf,
     pub kind: String,
     pub measurement: Measurement,
+    pub identity: FileIdentity,
     pub review_required: bool,
     pub activity: Activity,
     pub explanation: String,
@@ -216,15 +220,17 @@ impl Explorer<'_> {
                                 .iter()
                                 .any(|excluded| excluded.starts_with(&child))
                         }) {
-                            let (measurement, _) = self.root.measure(&child, &mut self.context)?;
+                            let (measurement, stamp) =
+                                self.root.measure(&child, &mut self.context)?;
                             let locked = [".git/index.lock", ".git/shallow.lock", ".git/HEAD.lock"]
                                 .iter()
                                 .any(|name| self.root.entry_type(&relative.join(name)).is_ok());
-                            self.artifacts.push(ProjectArtifact { path: path.clone(), project: self.root.path.join(relative), kind: kind.into(), measurement, review_required: true, activity: if locked { Activity::Running } else { Activity::Unknown }, explanation: "Generated-directory name matched a project manifest. This is not deletion authority: it may contain local edits, offline dependencies, or work from a running build. Process working directories and project activity require review.".into() });
-                        } else {
+                            self.artifacts.push(ProjectArtifact { path: path.clone(), project: self.root.path.join(relative), kind: kind.into(), measurement, identity: stamp, review_required: true, activity: if locked { Activity::Running } else { Activity::Unknown }, explanation: "Generated-directory name matched a project manifest. This is not deletion authority: it may contain local edits, offline dependencies, or work from a running build. Process working directories and project activity require review.".into() });
+                        } else if !(self.options.artifacts_only && hidden(&child)) {
                             self.walk(&child, depth + 1)?;
                         }
                     }
+                    FileType::RegularFile if self.options.artifacts_only => {}
                     FileType::RegularFile => {
                         let opened = self.root.open_regular(&child)?;
                         let stat = fs::fstat(&opened)?;
@@ -275,17 +281,24 @@ impl Explorer<'_> {
 
     fn artifact(&self, path: &Path) -> Option<&'static str> {
         let parent = path.parent()?;
-        let (manifest, kind) = match path.file_name()?.to_str()? {
-            "node_modules" => ("package.json", "node_dependencies"),
-            "target" => ("Cargo.toml", "rust_build"),
-            ".venv" => ("pyproject.toml", "python_environment"),
+        let is_file = |path: &Path| self.root.entry_type(path).ok() == Some(FileType::RegularFile);
+        let (manifests, kind): (&[&str], _) = match path.file_name()?.to_str()? {
+            "node_modules" => (&["package.json"], "node_dependencies"),
+            "target" => (&["Cargo.toml"], "rust_build"),
+            ".venv" => (&["pyproject.toml"], "python_environment"),
+            ".build" => (&["Package.swift"], "swift_build"),
+            ".next" => (&["package.json"], "next_build"),
+            "Pods" => (&["Podfile"], "cocoapods"),
+            "venv" if is_file(&path.join("pyvenv.cfg")) => (
+                &["pyproject.toml", "requirements.txt", "setup.py"],
+                "python_environment",
+            ),
             _ => return None,
         };
-        if self.root.entry_type(&parent.join(manifest)).ok() == Some(FileType::RegularFile) {
-            Some(kind)
-        } else {
-            None
-        }
+        manifests
+            .iter()
+            .any(|manifest| is_file(&parent.join(manifest)))
+            .then_some(kind)
     }
 
     /// Smallest file worth remembering after enumeration.
@@ -472,6 +485,11 @@ fn dataless(stat: &rustix::fs::Stat) -> bool {
 #[cfg(not(target_os = "macos"))]
 fn dataless(_: &rustix::fs::Stat) -> bool {
     false
+}
+
+fn hidden(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
 }
 
 fn cloud_path(path: &Path) -> bool {

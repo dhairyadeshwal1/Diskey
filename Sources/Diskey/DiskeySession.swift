@@ -4,7 +4,7 @@ import Darwin
 import DiskeyCore
 
 enum Tool {
-    case search, cleanup, applications, duplicates, leftovers
+    case search, cleanup, applications, duplicates, leftovers, projects
 }
 
 @MainActor
@@ -17,6 +17,7 @@ final class DiskeySession: ObservableObject {
     let applications: ApplicationsModel
     let duplicates: DuplicatesModel
     let leftovers: LeftoversModel
+    let projects: ProjectsModel
     private let monitor: any ChangeMonitoring
     private let store: SnapshotStore?
     private let saver: SnapshotSaver?
@@ -45,10 +46,12 @@ final class DiskeySession: ObservableObject {
         self.applications = applications
         self.duplicates = duplicates ?? DuplicatesModel(coordinator: coordinator)
         self.leftovers = leftovers ?? LeftoversModel(coordinator: coordinator)
+        projects = ProjectsModel(coordinator: coordinator)
         self.monitor = monitor
         self.store = store
         saver = store.map { SnapshotSaver(store: $0, enabled: keepsResults) }
         self.duplicates.didMutate = { [weak self] in self?.filesChanged($0, from: .duplicates) }
+        projects.didMutate = { [weak self] in self?.filesChanged($0, from: .projects) }
         self.leftovers.didMutate = { [weak self] in self?.filesChanged($0, from: .leftovers) }
         applications.didMutate = { [weak self] in self?.filesChanged($0, from: .applications) }
         search.didMutate = { [weak self] in self?.filesChanged($0, from: .search) }
@@ -252,6 +255,7 @@ final class DiskeySession: ObservableObject {
         cleanup.stop()
         applications.stop()
         leftovers.stop()
+        projects.shutdown()
         duplicates.shutdown()
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
