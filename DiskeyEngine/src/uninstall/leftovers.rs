@@ -32,6 +32,95 @@ pub(super) struct PlannedGroup {
     pub(super) items: Vec<UninstallItem>,
 }
 
+/// A top-level folder named in plain words instead of a bundle identifier.
+struct Plain {
+    relative: PathBuf,
+    name: String,
+    category: &'static str,
+    disposable: bool,
+}
+
+const NAMED_LOCATIONS: &[&str] = &[
+    "Library/Application Support",
+    "Library/Caches",
+    "Library/Logs",
+];
+
+/// Names too common to tie a folder to one app.
+const GENERIC_NAMES: &[&str] = &[
+    "cache",
+    "caches",
+    "shared",
+    "data",
+    "helper",
+    "settings",
+    "support",
+    "update",
+    "updater",
+    "electron",
+    "common",
+    "default",
+    "user",
+    "users",
+    "library",
+    "logs",
+    "temp",
+    "google",
+    "microsoft",
+    "adobe",
+    "apple",
+    "mozilla",
+    "client",
+    "desktop",
+    "agent",
+    "service",
+    "launcher",
+    "application",
+    "macos",
+    "browser",
+    "player",
+    "editor",
+    "studio",
+];
+
+pub(super) fn report_location(location: &str) -> bool {
+    location.ends_with("DiagnosticReports") || location.ends_with("CrashReporter")
+}
+
+pub(super) fn normalized(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
+fn missing_program(root: &Root, relative: &Path) -> bool {
+    let Some(job) = root
+        .read_file(relative, 1_048_576)
+        .ok()
+        .and_then(|bytes| plist::Value::from_reader(Cursor::new(bytes)).ok())
+    else {
+        return false;
+    };
+    let program = job.as_dictionary().and_then(|dict| {
+        dict.get("Program")
+            .and_then(plist::Value::as_string)
+            .or_else(|| {
+                dict.get("ProgramArguments")
+                    .and_then(plist::Value::as_array)
+                    .and_then(|arguments| arguments.first())
+                    .and_then(plist::Value::as_string)
+            })
+    });
+    program.is_some_and(|program| {
+        let path = Path::new(program);
+        // A program on an unmounted drive is absent, not gone.
+        path.is_absolute()
+            && !path.starts_with("/Volumes")
+            && matches!(std::fs::symlink_metadata(path), Err(error) if error.kind() == io::ErrorKind::NotFound)
+    })
+}
+
 struct Found {
     relative: PathBuf,
     id: String,
@@ -286,8 +375,9 @@ fn find(
     context.phase("leftovers");
     let mut issues = Vec::new();
     let mut found = Vec::new();
+    let mut plain: Vec<Plain> = Vec::new();
     for (location, category, disposable) in LOCATIONS {
-        if *category == "shared_data" {
+        if *category == "shared_data" || report_location(location) {
             continue;
         }
         let entries = match root.children(Path::new(location), &mut context) {
@@ -328,6 +418,17 @@ fn find(
                 .filter(|id| crate::inventory::valid_bundle_id(id));
             let Some(id) = declared.or_else(|| identifier(&name, location.ends_with("ByHost")))
             else {
+                if NAMED_LOCATIONS.contains(location)
+                    && !name.starts_with('.')
+                    && !crate::discovery::protected(&relative)
+                {
+                    plain.push(Plain {
+                        name: normalized(&name),
+                        relative,
+                        category,
+                        disposable: *disposable,
+                    });
+                }
                 continue;
             };
             if crate::inventory::protected_bundle_id(&id)
@@ -349,7 +450,21 @@ fn find(
         issues.push("Too many items to check at once; some were skipped".into());
         found.truncate(MAX_ENTRIES);
     }
-    let ids: BTreeSet<String> = found.iter().map(|f| f.id.clone()).collect();
+    let known = crate::history::known_apps(&root);
+    let mut ids: BTreeSet<String> = found.iter().map(|f| f.id.clone()).collect();
+    // An app Diskey saw removed may have left only a folder named after it.
+    ids.extend(
+        known
+            .removed
+            .iter()
+            .filter(|id| {
+                known
+                    .names
+                    .get(*id)
+                    .is_some_and(|name| plain.iter().any(|p| p.name == normalized(name)))
+            })
+            .cloned(),
+    );
     if ids.is_empty() {
         return Ok(LeftoverReport {
             groups: vec![],
@@ -407,7 +522,6 @@ fn find(
         .map(|id| id.to_lowercase())
         .collect();
     let vendors: BTreeSet<String> = installed.iter().map(|id| vendor(id)).collect();
-    let known = crate::history::known_apps(&root);
     let names: BTreeSet<String> = inventory
         .code
         .iter()
@@ -437,13 +551,56 @@ fn find(
         };
         members.entry(key).or_default().push(entry);
     }
+    for id in &ids {
+        if !keys.iter().any(|key| related(key, id)) {
+            members.entry(id.clone()).or_default();
+        }
+    }
+    let installed_names: Vec<String> = inventory
+        .code
+        .iter()
+        .map(|code| normalized(&code.display_name))
+        .filter(|name| name.len() >= 3)
+        .collect();
+    // A name two removed apps could both claim proves nothing about either.
+    let claims = |key: &str| -> Vec<String> {
+        let mut wanted = vec![normalized(key.rsplit('.').next().unwrap_or_default())];
+        if let Some(name) = known.names.get(key) {
+            wanted.push(normalized(name));
+        }
+        wanted.sort();
+        wanted.dedup();
+        wanted.retain(|name| {
+            name.len() >= 4
+                && !GENERIC_NAMES.contains(&name.as_str())
+                && !installed_names
+                    .iter()
+                    .any(|have| have.starts_with(name.as_str()) || name.starts_with(have.as_str()))
+        });
+        wanted
+    };
+    let mut claimed: BTreeMap<String, usize> = BTreeMap::new();
+    for key in members.keys() {
+        for name in claims(key) {
+            *claimed.entry(name).or_default() += 1;
+        }
+    }
 
     let mut groups = Vec::new();
     for (key, entries) in members {
-        if entries
-            .iter()
-            .any(|entry| installed.iter().any(|have| related(have, &entry.id)))
+        if installed.iter().any(|have| related(have, &key))
+            || entries
+                .iter()
+                .any(|entry| installed.iter().any(|have| related(have, &entry.id)))
         {
+            continue;
+        }
+        let wanted: Vec<String> = claims(&key)
+            .into_iter()
+            .filter(|name| claimed.get(name) == Some(&1))
+            .collect();
+        let named: Vec<&Plain> = plain.iter().filter(|p| wanted.contains(&p.name)).collect();
+        if entries.is_empty() && named.is_empty() {
             continue;
         }
         let seen_installed = known.removed.contains(&key);
@@ -452,9 +609,10 @@ fn find(
             .get(&key)
             .cloned()
             .unwrap_or_else(|| display_name(&key));
-        let checked = entries
-            .iter()
-            .all(|entry| native.registration_checked.contains(&entry.id));
+        let checked = native.registration_checked.contains(&key)
+            && entries
+                .iter()
+                .all(|entry| native.registration_checked.contains(&entry.id));
         let process = native.process_names.contains(&name.to_lowercase());
         let sibling = !seen_installed && vendors.contains(&vendor(&key));
         let lookalike = !seen_installed && entries.iter().any(|entry| resembles(&entry.id, &names));
@@ -477,22 +635,58 @@ fn find(
         let mut candidates: Vec<UninstallCandidate> = entries
             .iter()
             .map(|entry| {
-                let reason = if entry.category == "service" {
-                    Some("Background item: remove it in System Settings → General → Login Items")
-                } else {
-                    group_reason
-                };
-                measure_candidate(
+                if entry.category != "service" {
+                    return measure_candidate(
+                        options,
+                        root.path.join(&entry.relative),
+                        entry.category,
+                        evidence,
+                        group_reason,
+                        entry.disposable,
+                        cancellation,
+                    );
+                }
+                // A launch item is only removable once the program it starts is gone.
+                let dead = missing_program(&root, &entry.relative);
+                let mut candidate = measure_candidate(
                     options,
                     root.path.join(&entry.relative),
                     entry.category,
-                    evidence,
-                    reason,
-                    entry.disposable,
+                    if dead {
+                        "Background item that starts a program no longer on this Mac"
+                    } else {
+                        evidence
+                    },
+                    if dead {
+                        group_reason
+                    } else {
+                        Some(
+                            "Background item: remove it in System Settings → General → Login Items",
+                        )
+                    },
+                    false,
                     cancellation,
-                )
+                );
+                candidate.consequences =
+                    "macOS stops trying to start this background item at login".into();
+                candidate
             })
             .collect();
+        candidates.extend(named.iter().map(|folder| {
+            measure_candidate(
+                options,
+                root.path.join(&folder.relative),
+                folder.category,
+                if seen_installed {
+                    "Named after an app Diskey saw installed earlier that is no longer on this Mac"
+                } else {
+                    "Named after a removed app that also left files under its identifier"
+                },
+                group_reason,
+                folder.disposable,
+                cancellation,
+            )
+        }));
         if cancellation.is_cancelled() {
             return Err(io::Error::other("Leftover search cancelled"));
         }

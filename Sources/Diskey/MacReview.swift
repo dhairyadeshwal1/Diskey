@@ -32,7 +32,7 @@ struct MacReview: View {
                     Text("Direct search · \(model.deep.scope?.path ?? "")")
                         .lineLimit(1).truncationMode(.middle).help(model.deep.scope?.path ?? "")
                     Button("Use Spotlight", action: model.useSpotlight)
-                } else { Text("Spotlight · indexed locations") }
+                } else { Text("Searching with Spotlight") }
                 Spacer()
                 Button("Search Unindexed Locations…", action: model.chooseScope)
             }.font(.callout).foregroundStyle(.secondary)
@@ -77,7 +77,7 @@ struct MacReview: View {
                     Button("Show more (\(model.items.count) of \(model.total))", action: model.showMore)
                 }
             }
-            Text("Search sizes are file lengths, not reclaimable disk space. Every removal requires a fresh check.")
+            Text("Sizes shown are file sizes. Diskey checks each item again before removing it.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(28)
@@ -94,7 +94,7 @@ struct MacReview: View {
             Button("Cancel", role: .cancel, action: model.cancelReview)
             Button("Move to Trash", role: .destructive, action: model.moveReviewedItem)
         } message: {
-            Text(model.review.map { "\($0.url.path)\n\(ByteCountFormatter.string(fromByteCount: $0.bytes, countStyle: .file)) · measured file lengths\n\nThe item will be checked again before moving." } ?? "")
+            Text(model.review.map { "\($0.url.path)\n\(ByteCountFormatter.string(fromByteCount: $0.bytes, countStyle: .file)) \n\nThe item will be checked again before moving." } ?? "")
         }
     }
 

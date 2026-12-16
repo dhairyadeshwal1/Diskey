@@ -14,7 +14,7 @@ final class StorageReviewModel: RetainedScan<Bool, EngineStorageReport> {
                 throw CocoaError(.fileNoSuchFile)
             }
             let client = EngineClient(engine: directory.appendingPathComponent("diskey-engine"), native: directory.appendingPathComponent("DiskeyNativeBridge"), home: FileManager.default.homeDirectoryForCurrentUser, applicationRoots: []) { update in
-                progress("\(update.phase.replacingOccurrences(of: "_", with: " ").capitalized) · \(update.visitedEntries.formatted()) entries checked")
+                progress("Measuring · \(update.visitedEntries.formatted()) items checked")
             }
             defer { client.stop() }
             return try await client.inspectStorage(sharedLibrary: URL(fileURLWithPath: "/Library"), virtualMemory: URL(fileURLWithPath: "/System/Volumes/VM"), includeOtherStorage: includeOtherStorage)
@@ -59,20 +59,20 @@ struct SystemReview: View {
             if model.cancelled { Notice(text: "Inspection canceled. Previous results, if any, are retained.") }
             if let error = model.error, model.report != nil { Notice(text: error, symbol: "exclamationmark.triangle", tint: .orange) }
             if let report = model.report {
-                Text(report.sizingNote).font(.caption).foregroundStyle(.secondary)
+                Text("Sizes are measured separately, and some folders sit inside others, so don’t add them up.").font(.caption).foregroundStyle(.secondary)
                 if report.budgetExhausted || report.cancelled {
                     Notice(text: "This inspection is incomplete. The results show only the storage that was checked.", symbol: "exclamationmark.triangle", tint: .orange)
                 }
                 List {
-                    Section("Known cache locations · file lengths") {
-                        if report.caches.isEmpty { Text("No recognized cache locations found.") }
+                    Section("Caches") {
+                        if report.caches.isEmpty { Text("No caches found.") }
                         ForEach(report.caches) { candidate in
                             HStack(spacing: 12) {
                                 FileIcon(url: URL(fileURLWithPath: candidate.path), size: 28)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(candidate.headline).fontWeight(.medium)
                                     if let more = candidate.remainder { Text(more).font(.callout).foregroundStyle(.secondary) }
-                                    Text(candidate.path).font(.caption).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle).help(candidate.path)
+                                    Text(abbreviatedPath(candidate.path)).font(.caption).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle).help(candidate.path)
                                     if !candidate.measurement.complete { Text("Incomplete measurement").font(.caption).foregroundStyle(.secondary) }
                                 }
                                 Spacer()
@@ -82,18 +82,18 @@ struct SystemReview: View {
                         }
                     }
                     if !report.storageDetails.isEmpty {
-                        Section("App and system storage · allocated blocks") {
+                        Section("App and system storage") {
                             ForEach(report.storageDetails) { item in storageRow(item) }
                         }
                     }
                     if model.includeOtherStorage {
-                        Section("Storage by item · allocated blocks, largest first") {
+                        Section("Other Library storage, largest first") {
                             if report.findings.isEmpty { Text("No measured items in these locations.") }
                             ForEach(report.findings) { item in storageRow(item) }
                         }
                     }
                     if !report.issues.isEmpty || report.omittedIssueCount > 0 {
-                        Section("Scan limits") {
+                        Section("Couldn’t be checked") {
                             ForEach(Array(report.issues.enumerated()), id: \.offset) { _, issue in
                                 Text("\(issue.path) — \(issue.detail)").font(.caption).textSelection(.enabled)
                             }
@@ -103,7 +103,7 @@ struct SystemReview: View {
                 }
                 .cardList()
                 .background(RememberScroll(offset: Binding(get: { model.scrollOffset }, set: { model.scrollOffset = $0 })))
-                Text("Storage inspection does not select anything for removal. Review Cleanup checks current eligibility before moving caches.")
+                Text("This screen only shows where space goes. To free it, use Review Cleanup.")
                     .font(.caption).foregroundStyle(.secondary)
             } else if let error = model.error {
                 QuietState(symbol: "exclamationmark.triangle", title: "Inspection couldn’t finish", detail: error)
@@ -123,7 +123,7 @@ struct SystemReview: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.name).fontWeight(.medium)
                 Text(item.description).font(.callout).foregroundStyle(.secondary)
-                Text(item.path).font(.caption).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle).help(item.path).textSelection(.enabled)
+                Text(abbreviatedPath(item.path)).font(.caption).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle).help(item.path).textSelection(.enabled)
             }
             Spacer()
             Text("\(size(item.measurement.allocatedBytes))\(item.measurement.complete ? "" : " · Incomplete")").monospacedDigit().foregroundStyle(.secondary)

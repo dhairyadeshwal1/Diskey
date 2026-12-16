@@ -6,6 +6,7 @@ mod explorer;
 mod filesystem;
 mod history;
 mod inventory;
+mod large;
 mod model;
 mod native;
 mod snapshot;
@@ -19,6 +20,7 @@ pub use explorer::{
 };
 pub use filesystem::{Cancellation, ProgressObserver, ScanLimits, ScanProgress};
 pub use inventory::{AppInventory, InstalledCode, Ownership};
+pub use large::{LargeItem, LargeOptions, LargeReport, find_large};
 pub use model::*;
 pub use native::{
     NativeBridge, NativeClaim, NativePathObservation, NativeProvider, NativeRequest,

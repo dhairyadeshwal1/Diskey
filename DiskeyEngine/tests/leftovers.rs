@@ -326,3 +326,65 @@ fn nothing_moves_when_an_app_claims_the_files_after_review() {
     assert!(plan.execute(&native, Cancellation::default()).is_err());
     assert!(paths.iter().all(|p| p.exists()));
 }
+
+#[test]
+fn folders_named_after_a_removed_app_join_its_group_only_with_matching_identifier_files() {
+    let f = Fixture::new();
+    f.file("Library/Preferences/net.gone.soundboard.plist", "settings");
+    f.file("Library/Application Support/Soundboard/presets.db", "data");
+    f.file("Library/Application Support/Kept Extras/file", "installed");
+    f.file("Library/Application Support/Kept/file", "installed");
+    f.file(
+        "Library/Preferences/net.gone.kept.plist",
+        "same name as installed",
+    );
+    f.file("Library/Preferences/net.one.twin.plist", "first");
+    f.file("Library/Preferences/org.two.twin.plist", "second");
+    f.file("Library/Application Support/Twin/file", "ambiguous");
+    f.age("Library");
+    let (_, report) = f.find(&Native::default());
+    let gone = group(&report, "net.gone.soundboard").unwrap();
+    assert!(
+        eligible_paths(gone).contains(&f.path("Library/Application Support/Soundboard")),
+        "{:#?}",
+        gone.candidates
+    );
+    let all: Vec<_> = report
+        .groups
+        .iter()
+        .flat_map(|g| g.candidates.iter().map(|c| c.path.clone()))
+        .collect();
+    assert!(!all.contains(&f.path("Library/Application Support/Kept")));
+    assert!(!all.contains(&f.path("Library/Application Support/Kept Extras")));
+    assert!(!all.contains(&f.path("Library/Application Support/Twin")));
+    assert!(!all.contains(&f.path("Library/Application Support/Plain Folder")));
+}
+
+#[test]
+fn background_items_are_removable_only_when_their_program_is_gone() {
+    let f = Fixture::new();
+    let job = |program: &str| {
+        format!(
+            r#"<?xml version="1.0"?><plist version="1.0"><dict><key>Label</key><string>x</string><key>ProgramArguments</key><array><string>{program}</string></array></dict></plist>"#
+        )
+    };
+    f.file(
+        "Library/LaunchAgents/net.gone.player.agent.plist",
+        &job("/Applications/Gone Player.app/Contents/MacOS/agent"),
+    );
+    f.file(
+        "Library/LaunchAgents/net.gone.player.live.plist",
+        &job("/bin/sh"),
+    );
+    f.file(
+        "Library/LaunchAgents/net.gone.player.drive.plist",
+        &job("/Volumes/External/agent"),
+    );
+    f.age("Library");
+    let (_, report) = f.find(&Native::default());
+    let gone = group(&report, "net.gone.player").unwrap();
+    let eligible = eligible_paths(gone);
+    assert!(eligible.contains(&f.path("Library/LaunchAgents/net.gone.player.agent.plist")));
+    assert!(!eligible.contains(&f.path("Library/LaunchAgents/net.gone.player.live.plist")));
+    assert!(!eligible.contains(&f.path("Library/LaunchAgents/net.gone.player.drive.plist")));
+}

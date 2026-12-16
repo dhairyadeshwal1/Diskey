@@ -4,7 +4,7 @@ import Darwin
 import DiskeyCore
 
 enum Tool {
-    case search, cleanup, applications, duplicates, leftovers, projects
+    case search, cleanup, applications, duplicates, leftovers, projects, largeItems
 }
 
 @MainActor
@@ -18,6 +18,7 @@ final class DiskeySession: ObservableObject {
     let duplicates: DuplicatesModel
     let leftovers: LeftoversModel
     let projects: ProjectsModel
+    let largeItems: LargeItemsModel
     private let monitor: any ChangeMonitoring
     private let store: SnapshotStore?
     private let saver: SnapshotSaver?
@@ -47,11 +48,13 @@ final class DiskeySession: ObservableObject {
         self.duplicates = duplicates ?? DuplicatesModel(coordinator: coordinator)
         self.leftovers = leftovers ?? LeftoversModel(coordinator: coordinator)
         projects = ProjectsModel(coordinator: coordinator)
+        largeItems = LargeItemsModel(coordinator: coordinator)
         self.monitor = monitor
         self.store = store
         saver = store.map { SnapshotSaver(store: $0, enabled: keepsResults) }
         self.duplicates.didMutate = { [weak self] in self?.filesChanged($0, from: .duplicates) }
         projects.didMutate = { [weak self] in self?.filesChanged($0, from: .projects) }
+        largeItems.didMutate = { [weak self] in self?.filesChanged($0, from: .largeItems) }
         self.leftovers.didMutate = { [weak self] in self?.filesChanged($0, from: .leftovers) }
         applications.didMutate = { [weak self] in self?.filesChanged($0, from: .applications) }
         search.didMutate = { [weak self] in self?.filesChanged($0, from: .search) }
@@ -256,6 +259,7 @@ final class DiskeySession: ObservableObject {
         applications.stop()
         leftovers.stop()
         projects.shutdown()
+        largeItems.shutdown()
         duplicates.shutdown()
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)

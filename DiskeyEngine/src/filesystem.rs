@@ -347,6 +347,28 @@ impl Root {
         self.measure_opened(fd, relative, context)
     }
 
+    /// Like `measure`, but also accepts a single regular file.
+    #[allow(clippy::unnecessary_cast)]
+    pub fn measure_entry(
+        &self,
+        relative: &Path,
+        context: &mut ScanContext,
+    ) -> io::Result<(Measurement, FileIdentity)> {
+        if self.entry_type(relative)? != FileType::RegularFile {
+            return self.measure(relative, context);
+        }
+        let stat = fs::fstat(&self.open_regular(relative)?)?;
+        let measurement = Measurement {
+            logical_bytes: stat.st_size.max(0) as u64,
+            allocated_bytes: (stat.st_blocks.max(0) as u64).saturating_mul(512),
+            unique_files: 1,
+            newest_modified_unix_seconds: Some(stat.st_mtime as i64),
+            complete: true,
+            ..Measurement::default()
+        };
+        Ok((measurement, identity(&stat)))
+    }
+
     pub fn measure_scope(&self, context: &mut ScanContext) -> io::Result<Measurement> {
         let fd = fs::openat(&self.fd, ".", dir_flags(), Mode::empty())?;
         self.measure_opened(fd, Path::new(""), context)

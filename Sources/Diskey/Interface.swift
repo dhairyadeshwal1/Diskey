@@ -210,3 +210,47 @@ struct InterfaceSettings: View {
         .preferredColorScheme(appearance == "system" ? nil : appearance == "dark" ? .dark : .light)
     }
 }
+
+/// Covers the split view's hard black divider so the sidebar meets the content without a line.
+struct SoftSplitDivider: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class Cover: NSView {
+        override var wantsUpdateLayer: Bool { true }
+        override func updateLayer() { layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    private final class Probe: NSView {
+        private let cover = Cover()
+        private var observers: [NSObjectProtocol] = []
+
+        deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            cover.removeFromSuperview()
+            var ancestor = superview
+            while let view = ancestor, !(view is NSSplitView) { ancestor = view.superview }
+            guard window != nil, let split = ancestor as? NSSplitView, let host = split.superview, let sidebar = split.arrangedSubviews.first, let detail = split.arrangedSubviews.last, detail !== sidebar else { return }
+            cover.wantsLayer = true
+            host.addSubview(cover, positioned: .above, relativeTo: split)
+            let place = { [weak self, weak split, weak sidebar, weak detail, weak host] in
+                guard let self, let split, let sidebar, let detail, let host else { return }
+                // Whole points, and one point into the content, so a sidebar resized to a fractional width leaves no seam.
+                let start = sidebar.frame.maxX.rounded(.down)
+                let line = NSRect(x: start, y: 0, width: detail.frame.minX.rounded(.up) + 1 - start, height: split.bounds.height)
+                self.cover.frame = host.convert(line, from: split)
+                self.cover.isHidden = sidebar.isHidden || sidebar.frame.width < 1
+            }
+            for view in [split, sidebar, detail] {
+                view.postsFrameChangedNotifications = true
+                observers.append(NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: view, queue: .main) { _ in place() })
+            }
+            place()
+        }
+    }
+}

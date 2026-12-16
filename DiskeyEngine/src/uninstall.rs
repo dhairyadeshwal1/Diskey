@@ -96,6 +96,7 @@ struct UninstallItem {
 const LOCATIONS: &[(&str, &str, bool)] = &[
     ("Library/Caches", "cache", true),
     ("Library/Logs", "logs", true),
+    ("Library/Logs/DiagnosticReports", "logs", true),
     ("Library/Preferences", "settings", false),
     ("Library/Preferences/ByHost", "settings", false),
     ("Library/Application Support", "app_data", false),
@@ -456,9 +457,16 @@ fn inspect(
             } else {
                 false
             };
-            let name_only = (*category == "app_data" || *category == "logs")
-                && lower == app.name.to_lowercase();
-            if !exact && !group && !metadata && !name_only {
+            let app_name = app.name.to_lowercase();
+            let reports = leftovers::report_location(location);
+            let crash_report = reports && crash_report(&lower, &app_name);
+            let updater = *category == "cache"
+                && !reports
+                && (ids.iter().any(|id| lower == format!("{id}.shipit"))
+                    || lower == format!("{app_name}-updater"));
+            let name_only =
+                (*category == "app_data" || *category == "logs") && !reports && lower == app_name;
+            if !exact && !group && !metadata && !name_only && !crash_report && !updater {
                 continue;
             }
             if *category == "service" && exact {
@@ -484,6 +492,10 @@ fn inspect(
                 "Declared app-group entitlement"
             } else if exact {
                 "Exact app or embedded helper identifier"
+            } else if crash_report {
+                "Crash or hang report written for this app"
+            } else if updater {
+                "Update download folder named after this app"
             } else {
                 "Folder name matches the app name"
             };
@@ -496,6 +508,54 @@ fn inspect(
                 *disposable,
                 cancellation,
             ));
+        }
+    }
+    // "com.google.Chrome" keeps data in "Application Support/Google/Chrome": the developer and the
+    // app name both have to match before a nested folder counts.
+    let id_parts: Vec<&str> = app.bundle_id.split('.').collect();
+    if let [_, developer, .., product] = id_parts[..] {
+        let developer = leftovers::normalized(developer);
+        let wanted = [
+            leftovers::normalized(&app.name),
+            leftovers::normalized(product),
+        ];
+        for (location, category, disposable) in NESTED_LOCATIONS {
+            for folder in root
+                .children(Path::new(location), &mut context)
+                .unwrap_or_default()
+            {
+                let folder_name = leftovers::normalized(
+                    &folder.file_name().unwrap_or_default().to_string_lossy(),
+                );
+                if developer.len() < 3 || folder_name != developer || wanted.contains(&folder_name)
+                {
+                    continue;
+                }
+                for relative in root.children(&folder, &mut context).unwrap_or_default() {
+                    let name = leftovers::normalized(
+                        &relative.file_name().unwrap_or_default().to_string_lossy(),
+                    );
+                    if name.len() < 3 || !wanted.contains(&name) {
+                        continue;
+                    }
+                    let reason = if duplicates {
+                        Some("Another installed app or helper claims this identifier")
+                    } else if !data_ownership_known {
+                        Some("Application inventory is incomplete; ownership could not be checked")
+                    } else {
+                        None
+                    };
+                    candidates.push(measure_candidate(
+                        options,
+                        root.path.join(relative),
+                        category,
+                        "Inside the developer’s folder and named after this app",
+                        reason,
+                        *disposable,
+                        cancellation,
+                    ));
+                }
+            }
         }
     }
     // Service references are evidence for a vendor-managed removal, never a filename-only deletion rule.
@@ -532,7 +592,20 @@ fn inspect(
                     .get("Label")
                     .and_then(plist::Value::as_string)
                     .map(str::to_lowercase);
-                if executable.is_some_and(|p| Path::new(p).starts_with(&app.path))
+                let associated = dict
+                    .get("AssociatedBundleIdentifiers")
+                    .map(|value| match value {
+                        plist::Value::Array(values) => values
+                            .iter()
+                            .filter_map(plist::Value::as_string)
+                            .any(|id| ids.contains(&id.to_lowercase())),
+                        other => other
+                            .as_string()
+                            .is_some_and(|id| ids.contains(&id.to_lowercase())),
+                    })
+                    .unwrap_or(false);
+                if associated
+                    || executable.is_some_and(|p| Path::new(p).starts_with(&app.path))
                     || label.is_some_and(|label| ids.contains(&label))
                 {
                     route = Some("This app has a registered background service. Use its supported uninstaller, then inspect any remaining data.".into());
@@ -681,6 +754,23 @@ fn measure_candidate(
     }
 }
 
+const NESTED_LOCATIONS: &[(&str, &str, bool)] = &[
+    ("Library/Application Support", "app_data", false),
+    ("Library/Caches", "cache", true),
+    ("Library/Logs", "logs", true),
+];
+
+/// macOS names reports "<process>-<date>…" or "<process>_<date>…".
+fn crash_report(name: &str, app_name: &str) -> bool {
+    [".ips", ".crash", ".diag", ".hang", ".spin"]
+        .iter()
+        .any(|extension| name.ends_with(extension))
+        && name
+            .strip_prefix(app_name)
+            .and_then(|rest| rest.strip_prefix(['-', '_']))
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 fn exact_name(name: &str, id: &str, by_host: bool) -> bool {
     name == id
         || [".plist", ".savedstate", ".binarycookies"]
@@ -761,9 +851,15 @@ fn allowed_root(options: &ScanOptions, path: &Path) -> io::Result<(Root, PathBuf
     let home = Root::open(&options.home)?;
     let relative = path.strip_prefix(&home.path).map_err(io::Error::other)?;
     if LOCATIONS.iter().any(|(location, category, _)| {
-        *category != "service"
-            && *category != "shared_data"
+        *category != "shared_data"
             && relative.parent() == Some(Path::new(location))
+            && (*category != "service" || relative.extension().is_some_and(|e| e == "plist"))
+    }) {
+        let relative = relative.to_owned();
+        return Ok((home, relative));
+    }
+    if NESTED_LOCATIONS.iter().any(|(location, _, _)| {
+        relative.parent().and_then(Path::parent) == Some(Path::new(location))
     }) {
         let relative = relative.to_owned();
         return Ok((home, relative));

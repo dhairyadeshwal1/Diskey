@@ -23,6 +23,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("storage") => return storage(arguments).map_err(Into::into),
         Some("duplicates") => return duplicates(arguments).map_err(Into::into),
         Some("projects") => return projects(arguments).map_err(Into::into),
+        Some("large") => return large(arguments).map_err(Into::into),
         Some("--help" | "-h") | None => {
             println!(
                 "DiskeyEngine — macOS storage analysis and reversible cleanup\n\nUsage: diskey-engine scan --home PATH --apps PATH [--apps PATH ...]\n       [--native-bridge ABSOLUTE_PATH] [--exclude HOME_RELATIVE_PATH]\n       [--no-leftovers] [--max-entries N] [--remember-ownership]\n\n       diskey-engine explore --root PATH [--duplicates]\n       [--max-content-bytes N] [--max-entries N] [--large-min-bytes N]\n       [--exclude SCOPE_RELATIVE_PATH]\n\n       diskey-engine duplicates --root PATH [--exclude SCOPE_RELATIVE_PATH]\n       [--min-bytes N] [--max-entries N] [--include-hidden]\n\n       diskey-engine storage --home PATH [--shared-library PATH]\n       [--virtual-memory PATH] [--include-other-storage] [--max-entries N]\n\nscan is read-only unless ownership history is explicitly enabled. serve uses the same arguments, requires a native bridge,\nand accepts JSON-lines commands for the app's live review session.\nSaved reports cannot authorize cleanup. No permanent deletion is implemented.\nOn Linux, use macOS-shaped fixtures only."
@@ -31,7 +32,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "Expected 'scan', 'serve', 'uninstall', 'explore', 'storage', 'duplicates', 'projects', or '--help'".into(),
+                "Expected 'scan', 'serve', 'uninstall', 'explore', 'storage', 'duplicates', 'projects', 'large', or '--help'".into(),
             );
         }
     };
@@ -260,6 +261,47 @@ fn explore(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> io::Resul
     }
     let report = DiskeyEngine::new()?.explore(&options, Cancellation::default())?;
     emit(serde_json::to_value(report)?)
+}
+
+/// Read-only search for installers, AI models, backups and virtual machines. One `large` event.
+fn large(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
+    let result = (|| -> io::Result<diskey_engine::LargeReport> {
+        let mut home = None;
+        let mut application_roots = Vec::new();
+        while let Some(argument) = arguments.next() {
+            let mut value = || {
+                arguments
+                    .next()
+                    .ok_or_else(|| io::Error::other("Missing large argument value"))
+            };
+            match argument.to_str() {
+                Some("--home") => home = Some(PathBuf::from(value()?)),
+                Some("--apps") => application_roots.push(PathBuf::from(value()?)),
+                _ => return Err(io::Error::other("Unknown large argument")),
+            }
+        }
+        let options = diskey_engine::LargeOptions {
+            home: home.ok_or_else(|| io::Error::other("large requires --home"))?,
+            application_roots,
+            system_simulators: PathBuf::from("/Library/Developer/CoreSimulator"),
+            now_unix_seconds: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs() as i64),
+            progress: Some(diskey_engine::ProgressObserver(std::sync::Arc::new(
+                |progress| {
+                    let _ = emit(serde_json::json!({ "event": "progress", "progress": progress }));
+                },
+            ))),
+        };
+        diskey_engine::find_large(&options, Cancellation::default())
+    })();
+    match result {
+        Ok(report) => emit(serde_json::json!({ "event": "large", "large": report })),
+        Err(error) => {
+            emit(serde_json::json!({ "event": "error", "message": error.to_string() }))?;
+            Err(error)
+        }
+    }
 }
 
 /// Read-only search for project build folders. Streams progress, then one `projects` event.

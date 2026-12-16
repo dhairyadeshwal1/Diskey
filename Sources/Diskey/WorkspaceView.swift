@@ -2,13 +2,14 @@ import AppKit
 import SwiftUI
 
 private enum Destination: String, CaseIterable, Identifiable {
-    case overview, applications, leftovers, projects, cleanup, systemData, explorer, duplicates, search, trash
+    case overview, applications, leftovers, projects, largeItems, cleanup, systemData, explorer, duplicates, search, trash
     var id: String { rawValue }
     var title: String {
         switch self {
         case .applications: return "Applications"
         case .leftovers: return "Leftovers"
         case .projects: return "Project Builds"
+        case .largeItems: return "Large Items"
         case .overview: return "Overview"
         case .cleanup: return "Cleanup"
         case .systemData: return "System Data"
@@ -23,6 +24,7 @@ private enum Destination: String, CaseIterable, Identifiable {
         case .applications: return "square.grid.2x2"
         case .leftovers: return "app.dashed"
         case .projects: return "hammer"
+        case .largeItems: return "shippingbox"
         case .overview: return "internaldrive"
         case .cleanup: return "sparkles"
         case .systemData: return "externaldrive"
@@ -51,6 +53,7 @@ struct WorkspaceView: View {
                 }
                 Section("Files") {
                     navigationRow(.projects)
+                    navigationRow(.largeItems)
                     navigationRow(.explorer)
                     navigationRow(.duplicates)
                     navigationRow(.search)
@@ -81,6 +84,8 @@ struct WorkspaceView: View {
                         LeftoversView(model: session.leftovers)
                     case .projects:
                         ProjectsView(model: session.projects)
+                    case .largeItems:
+                        LargeItemsView(model: session.largeItems)
                     case .cleanup:
                         EngineReview(model: session.cleanup)
                     case .systemData:
@@ -96,8 +101,12 @@ struct WorkspaceView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
             }
             .background(Color(nsColor: .windowBackgroundColor))
+            .background(SoftSplitDivider())
+            // The toolbar's own background starts at a different x than the content, which left a step at the sidebar corner.
+            .toolbarBackground(.hidden, for: .windowToolbar)
             .navigationTitle((destination ?? .overview).title)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -115,7 +124,8 @@ struct WorkspaceView: View {
         Label {
             Text(item.title)
         } icon: {
-            Image(systemName: item.symbol)
+            // Symbols differ in height; a fixed box keeps every row the same height.
+            Image(systemName: item.symbol).frame(width: 20, height: 18)
         }
         .padding(.vertical, 5)
         .listItemTint(.accentColor)
@@ -161,6 +171,7 @@ private struct OverviewView: View {
                         toolRow(.leftovers, description: "Clear files left behind by apps you’ve already removed.")
                         Divider().padding(.leading, 66)
                         toolRow(.projects, description: "Clear build folders your coding projects can recreate.")
+                        toolRow(.largeItems, description: "Review old installers, AI models, backups and virtual machines.")
                         Divider().padding(.leading, 66)
                         toolRow(.explorer, description: "See what’s taking up space, folder by folder.")
                         Divider().padding(.leading, 66)

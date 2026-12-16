@@ -22,11 +22,7 @@ struct ScanView: View {
             if let folder = model.folder {
                 results(for: folder)
             } else {
-                VStack(spacing: 0) {
-                    QuietState(symbol: "folder", title: model.scanning ? "Measuring this folder" : model.cancelled ? "Scan canceled" : "Every folder tells a story", detail: model.scanning ? "You can keep using Diskey while this scan runs." : "Choose a folder to see its largest files and subfolders. Downloads is a good place to start.")
-                    Button("Choose Folder…", action: model.chooseFolder)
-                        .controlSize(.large).padding(.bottom, 48)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                QuietState(symbol: "folder", title: model.scanning ? "Measuring this folder" : model.cancelled ? "Scan canceled" : "Every folder tells a story", detail: model.scanning ? "You can keep using Diskey while this scan runs." : "Choose a folder to see its largest files and subfolders. Downloads is a good place to start.")
             }
         }
         .padding(28)
@@ -70,7 +66,7 @@ struct ScanView: View {
                 Text(sizeLabel(folder)).monospacedDigit()
             }
 
-            Text("Sizes add up file lengths. The space you could recover may differ.")
+            Text("Sizes add up file sizes. The space you could recover may differ.")
                 .font(.callout).foregroundStyle(.secondary)
 
             if let issue = folder.issue {

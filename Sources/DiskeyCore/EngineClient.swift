@@ -89,6 +89,7 @@ public struct EngineResponse: Decodable {
     public let uninstallRecords: [EngineUninstallRecord]?
     public let uninstallRecord: EngineUninstallRecord?
     public let leftoverReport: EngineLeftoverReport?
+    public let large: EngineLargeReport?
 }
 
 public enum EngineCommand {
@@ -160,6 +161,16 @@ public final class EngineClient: @unchecked Sendable {
         return try await withTaskCancellationHandler {
             let response = try await start(arguments: request, requiresNative: false, endedMessage: "The search ended before a report was returned. Try scanning again.")
             guard response.event == "projects", let report = response.exploration, report.schemaVersion == 1, report.readOnly, report.projectArtifacts != nil else { throw failure("The engine returned an invalid project report.") }
+            return report
+        } onCancel: { self.stop() }
+    }
+
+    /// Read-only search for installers, AI models, backups, simulators and virtual machines.
+    public func findLargeItems(applicationRoots: [URL]) async throws -> EngineLargeReport {
+        let request = ["large", "--home", home.path] + applicationRoots.flatMap { ["--apps", $0.path] }
+        return try await withTaskCancellationHandler {
+            let response = try await start(arguments: request, requiresNative: false, endedMessage: "The search ended before a report was returned. Try scanning again.")
+            guard response.event == "large", let report = response.large, report.schemaVersion == 1, report.readOnly else { throw failure("The engine returned an invalid large-item report.") }
             return report
         } onCancel: { self.stop() }
     }

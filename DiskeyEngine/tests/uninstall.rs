@@ -757,3 +757,30 @@ fn cancelled_execution_preserves_all_files() {
             .exists()
     );
 }
+
+#[test]
+fn developer_folders_crash_reports_and_update_downloads_belong_to_the_app() {
+    let f = Fixture::new();
+    f.file("Library/Application Support/Diskey/Example/work", "data");
+    f.file("Library/Application Support/Diskey/Other/work", "sibling");
+    f.file("Library/Caches/Diskey/Fixture/blob", "cache");
+    f.file("Library/Caches/example-updater/pending/update.zip", "zip");
+    f.file(
+        "Library/Logs/DiagnosticReports/Example-2026-01-01-120000.ips",
+        "crash",
+    );
+    f.file(
+        "Library/Logs/DiagnosticReports/Example Helper-2026-01-01-120000.ips",
+        "other process",
+    );
+    let report = f.session(&Native::default()).report.unwrap();
+    let find = |suffix: &str| report.candidates.iter().find(|c| c.path.ends_with(suffix));
+    let data = find("Application Support/Diskey/Example").unwrap();
+    assert!(data.eligible && !data.recommended);
+    assert!(find("Caches/Diskey/Fixture").unwrap().recommended);
+    assert!(find("Caches/example-updater").unwrap().recommended);
+    assert!(find("Example-2026-01-01-120000.ips").unwrap().recommended);
+    assert!(find("Diskey/Other").is_none());
+    assert!(find("Example Helper-2026-01-01-120000.ips").is_none());
+    assert!(find("Application Support/Diskey").is_none());
+}

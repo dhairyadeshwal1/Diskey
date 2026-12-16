@@ -143,7 +143,15 @@ pub(crate) fn discover(
                     id: format!("chromium.layout.{}", cache.replace(' ', "-").to_ascii_lowercase()),
                     selector: Selector::Exact { path: path.to_string_lossy().into_owned() },
                     owner_bundle_id: owner.clone(),
-                    explanation: format!("{cache} inside a Chromium data directory identified by its metadata markers."),
+                    explanation: format!(
+                        "{} {}. Found in the app’s browser-style data folder.",
+                        app_title(&app),
+                        match cache {
+                            "Cache" => "web cache",
+                            "Code Cache" => "code cache",
+                            _ => "graphics cache",
+                        }
+                    ),
                     consequences: "Close the owning application and its helpers. Resources or generated code may need downloading or rebuilding. Offline service-worker storage, cookies, and local databases are excluded.".into(),
                     process_names: owner
                         .iter()
@@ -222,6 +230,15 @@ const KEPT_CACHE_WORDS: &[&str] = &[
     "pypoetry",
     "ollama",
 ];
+
+fn app_title(folder: &Path) -> String {
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    let mut letters = name.chars();
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
+}
 
 fn normalized(name: &str) -> String {
     name.chars()

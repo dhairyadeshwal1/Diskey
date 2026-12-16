@@ -111,7 +111,7 @@ final class EngineReviewModel: ObservableObject {
         let client = makeClient { [weak self] progress in
             Task { @MainActor [weak self] in
                 guard let self, self.generation == generation, self.busy != nil else { return }
-                self.busy = "\(progress.phase.replacingOccurrences(of: "_", with: " ").capitalized) · \(progress.visitedEntries.formatted()) entries checked"
+                self.busy = "Scanning · \(progress.visitedEntries.formatted()) items checked"
             }
         }
         self.client = client
@@ -432,7 +432,7 @@ struct EngineReview: View {
             }
         }
         if !report.issues.isEmpty || report.omittedIssueCount > 0 {
-            DisclosureGroup("Scan limits · \(report.issues.count) reported\(report.omittedIssueCount > 0 ? " + more" : "")") {
+            DisclosureGroup("\(plural(report.issues.count, "place")) couldn’t be checked\(report.omittedIssueCount > 0 ? ", and more" : "")") {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(report.issues.enumerated()), id: \.offset) { _, issue in

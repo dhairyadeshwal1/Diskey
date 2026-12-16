@@ -213,7 +213,7 @@ struct DuplicatesView: View {
                 }
             }.cardList()
             HStack {
-                Text("Sizes are file lengths. Copies that share storage (APFS clones) can free less space than shown.")
+                Text("Sizes shown are file sizes. Copies that share storage (APFS clones) can free less space than shown.")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if model.moving { ProgressView().controlSize(.small) }

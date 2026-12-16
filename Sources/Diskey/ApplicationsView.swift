@@ -155,9 +155,9 @@ struct ApplicationsView: View {
                 Text("Choose an application").font(.title2.weight(.semibold))
                 Text("See its files, understand what’s shared,\nand decide what to remove.").multilineTextAlignment(.center).foregroundStyle(.secondary)
                 if !model.issues.isEmpty {
-                    DisclosureGroup("Application inventory has \(plural(model.issues.count, "issue"))") {
+                    DisclosureGroup("\(plural(model.issues.count, "item")) couldn’t be read") {
                         ScrollView { Text(model.issues.joined(separator: "\n")).font(.caption).textSelection(.enabled) }.frame(maxHeight: 150)
-                    }.frame(maxWidth: 400)
+                    }.font(.callout).foregroundStyle(.secondary).frame(maxWidth: 400)
                 }
             }.padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
