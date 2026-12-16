@@ -105,6 +105,33 @@ fn versioned_framework_aliases_do_not_hide_helpers_or_make_inventory_incomplete(
 }
 
 #[test]
+fn dangling_framework_alias_inside_the_bundle_does_not_make_inventory_incomplete() {
+    let fixture = Fixture::new();
+    fixture.app("Editor.app", "com.vendor.editor", false);
+    let framework = fixture
+        .apps
+        .join("Editor.app/Contents/Frameworks/Library.framework");
+    let resources = framework.join("Versions/B/Resources");
+    fs::create_dir_all(&resources).unwrap();
+    let mut dictionary = plist::Dictionary::new();
+    dictionary.insert(
+        "CFBundleIdentifier".into(),
+        plist::Value::String("org.vendor.framework".into()),
+    );
+    plist::Value::Dictionary(dictionary)
+        .to_file_xml(resources.join("Info.plist"))
+        .unwrap();
+    symlink("B", framework.join("Versions/Current")).unwrap();
+    symlink("Versions/Current/Resources", framework.join("Resources")).unwrap();
+    // Shipped by some apps: the alias names a folder the version no longer contains.
+    symlink("Versions/Current/XPCServices", framework.join("XPCServices")).unwrap();
+    let report = fixture.scan();
+    assert!(report.inventory.readable, "{:?}", report.issues);
+    assert_eq!(report.inventory.skipped_bundle_aliases, 3);
+    assert!(report.inventory.bundle_ids.contains("org.vendor.framework"));
+}
+
+#[test]
 fn framework_aliases_cannot_escape_the_bundle_or_loop() {
     for target in ["../../../../outside", "/tmp/outside", "Resources"] {
         let fixture = Fixture::new();

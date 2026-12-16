@@ -165,7 +165,12 @@ impl AppInventory {
                         .ancestors()
                         .skip(1)
                         .find(|parent| parent.extension().is_some_and(|ext| ext == "framework"))
-                        && root.resolve_bundle_alias(&child, framework).is_ok()
+                        && match root.resolve_bundle_alias(&child, framework) {
+                            Ok(_) => true,
+                            // A dangling alias that stayed inside the framework points at
+                            // nothing, so it cannot hide installed code.
+                            Err(error) => error.kind() == io::ErrorKind::NotFound,
+                        }
                     {
                         self.skipped_bundle_aliases += 1;
                         continue;
