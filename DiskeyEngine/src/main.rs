@@ -26,7 +26,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("large") => return large(arguments).map_err(Into::into),
         Some("--help" | "-h") | None => {
             println!(
-                "DiskeyEngine — macOS storage analysis and reversible cleanup\n\nUsage: diskey-engine scan --home PATH --apps PATH [--apps PATH ...]\n       [--native-bridge ABSOLUTE_PATH] [--exclude HOME_RELATIVE_PATH]\n       [--no-leftovers] [--max-entries N] [--remember-ownership]\n\n       diskey-engine explore --root PATH [--duplicates]\n       [--max-content-bytes N] [--max-entries N] [--large-min-bytes N]\n       [--exclude SCOPE_RELATIVE_PATH]\n\n       diskey-engine duplicates --root PATH [--exclude SCOPE_RELATIVE_PATH]\n       [--min-bytes N] [--max-entries N] [--include-hidden]\n\n       diskey-engine storage --home PATH [--shared-library PATH]\n       [--virtual-memory PATH] [--include-other-storage] [--max-entries N]\n\nscan is read-only unless ownership history is explicitly enabled. serve uses the same arguments, requires a native bridge,\nand accepts JSON-lines commands for the app's live review session.\nSaved reports cannot authorize cleanup. No permanent deletion is implemented.\nOn Linux, use macOS-shaped fixtures only."
+                "DiskeyEngine — macOS storage analysis and reversible cleanup\n\nUsage: diskey-engine scan --home PATH --apps PATH [--apps PATH ...]\n       [--native-bridge ABSOLUTE_PATH] [--exclude HOME_RELATIVE_PATH]\n       [--no-leftovers] [--max-entries N] [--remember-ownership]\n\n       diskey-engine explore --root PATH [--duplicates]\n       [--max-content-bytes N] [--max-entries N] [--large-min-bytes N]\n       [--exclude SCOPE_RELATIVE_PATH]\n\n       diskey-engine duplicates --root PATH [--exclude SCOPE_RELATIVE_PATH]\n       [--min-bytes N] [--max-entries N] [--include-hidden]\n\n       diskey-engine storage --home PATH [--shared-library PATH]\n       [--virtual-memory PATH] [--user-cache PATH] [--user-temp PATH]\n       [--system-root PATH] [--include-other-storage] [--max-entries N]\n\nscan is read-only unless ownership history is explicitly enabled. serve uses the same arguments, requires a native bridge,\nand accepts JSON-lines commands for the app's live review session.\nSaved reports cannot authorize cleanup. No permanent deletion is implemented.\nOn Linux, use macOS-shaped fixtures only."
             );
             return Ok(());
         }
@@ -405,6 +405,7 @@ fn storage(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> io::Resul
     let mut home = None;
     let mut shared = None;
     let mut vm = None;
+    let (mut user_cache, mut user_temp, mut system_root) = (None, None, None);
     let mut include_other = false;
     let mut max_entries = None;
     while let Some(argument) = arguments.next() {
@@ -417,6 +418,9 @@ fn storage(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> io::Resul
             Some("--home") => home = Some(PathBuf::from(value()?)),
             Some("--shared-library") => shared = Some(PathBuf::from(value()?)),
             Some("--virtual-memory") => vm = Some(PathBuf::from(value()?)),
+            Some("--user-cache") => user_cache = Some(PathBuf::from(value()?)),
+            Some("--user-temp") => user_temp = Some(PathBuf::from(value()?)),
+            Some("--system-root") => system_root = Some(PathBuf::from(value()?)),
             Some("--include-other-storage") => include_other = true,
             Some("--max-entries") => {
                 max_entries = Some(
@@ -434,10 +438,12 @@ fn storage(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> io::Resul
     );
     options.shared_library = shared;
     options.virtual_memory = vm;
+    options.user_cache = user_cache;
+    options.user_temp = user_temp;
+    options.system_root = system_root;
     options.include_other_storage = include_other;
-    if let Some(limit) = max_entries {
-        options.limits.max_entries = limit;
-    }
+    // The breakdown walks whole Library folders, which hold far more files than the cache rules.
+    options.limits.max_entries = max_entries.unwrap_or(10_000_000);
     options.progress = Some(diskey_engine::ProgressObserver(std::sync::Arc::new(
         |progress| {
             let _ = emit(serde_json::json!({ "event": "progress", "progress": progress }));

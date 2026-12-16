@@ -12,6 +12,11 @@ pub struct StorageOptions {
     pub home: PathBuf,
     pub shared_library: Option<PathBuf>,
     pub virtual_memory: Option<PathBuf>,
+    /// Per-user cache and temporary folders macOS keeps outside the home folder.
+    pub user_cache: Option<PathBuf>,
+    pub user_temp: Option<PathBuf>,
+    /// Folder that stands in for "/" when measuring logs and updates; none skips them.
+    pub system_root: Option<PathBuf>,
     pub include_other_storage: bool,
     pub limits: ScanLimits,
     pub progress: Option<ProgressObserver>,
@@ -23,6 +28,9 @@ impl StorageOptions {
             home,
             shared_library: None,
             virtual_memory: None,
+            user_cache: None,
+            user_temp: None,
+            system_root: None,
             include_other_storage: false,
             limits: ScanLimits::default(),
             progress: None,
@@ -38,6 +46,14 @@ pub struct StorageItem {
     pub measurement: Measurement,
 }
 
+/// One kind of storage macOS files under System Data, summed over every place it lives.
+#[derive(Debug, Serialize)]
+pub struct StorageGroup {
+    pub id: &'static str,
+    pub allocated_bytes: u64,
+    pub complete: bool,
+}
+
 #[derive(Debug, Serialize)]
 pub struct StorageReport {
     pub schema_version: u32,
@@ -45,6 +61,7 @@ pub struct StorageReport {
     pub caches: Vec<Candidate>,
     pub storage_details: Vec<StorageItem>,
     pub findings: Vec<StorageItem>,
+    pub breakdown: Vec<StorageGroup>,
     pub issues: Vec<ScanIssue>,
     pub omitted_issue_count: u64,
     pub visited_entries: u64,
@@ -176,6 +193,7 @@ impl DiskeyEngine {
                 );
             }
         }
+        let breakdown = breakdown(&home, shared.as_ref(), options, &mut context);
         details.sort_by(|a, b| {
             b.measurement
                 .allocated_bytes
@@ -189,11 +207,128 @@ impl DiskeyEngine {
                 .then_with(|| a.path.cmp(&b.path))
         });
         context.phase("complete");
-        Ok(StorageReport { schema_version: 1, read_only: true, caches: caches.candidates, storage_details: details, findings,
+        Ok(StorageReport { schema_version: 1, read_only: true, caches: caches.candidates, storage_details: details, findings, breakdown,
             omitted_issue_count: context.issue_count.saturating_sub(context.issues.len() as u64), issues: context.issues, visited_entries: context.visited,
             cancelled: context.cancellation.is_cancelled(), budget_exhausted: context.exhausted,
             sizing_note: "Rows can overlap and must not be added together. File lengths and allocated blocks are observations, not guaranteed reclaimable space. Storage inspection never authorizes removal.".into() })
     }
+}
+
+/// Sizes each kind of storage once. Groups never overlap, so their sizes can be added.
+fn breakdown(
+    home: &Root,
+    shared: Option<&Root>,
+    options: &StorageOptions,
+    context: &mut ScanContext,
+) -> Vec<StorageGroup> {
+    context.phase("storage_breakdown");
+    let mut groups = Vec::new();
+    let mut add = |id: &'static str, parts: Vec<Option<Measurement>>| {
+        let parts: Vec<Measurement> = parts.into_iter().flatten().collect();
+        let allocated_bytes = parts.iter().map(|m| m.allocated_bytes).sum();
+        if allocated_bytes > 0 {
+            groups.push(StorageGroup {
+                id,
+                allocated_bytes,
+                complete: parts.iter().all(|m| m.complete),
+            });
+        }
+    };
+    let outside = |path: Option<PathBuf>, context: &mut ScanContext| -> Option<Measurement> {
+        let root = optional_root(path.as_deref(), context)?;
+        root.measure_scope(context).ok()
+    };
+    let system = |relative: &str| options.system_root.as_ref().map(|root| root.join(relative));
+    let within = |root: &Root, path: &str, skip: &[&str], context: &mut ScanContext| {
+        let mut total = Measurement {
+            complete: true,
+            ..Measurement::default()
+        };
+        for child in crate::discovery::children(root, Path::new(path), context) {
+            if child
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| skip.contains(&name))
+            {
+                continue;
+            }
+            match measure_entry(root, &child, context) {
+                Ok(measured) => {
+                    total.allocated_bytes += measured.allocated_bytes;
+                    total.logical_bytes += measured.logical_bytes;
+                    total.complete &= measured.complete;
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => total.complete = false,
+            }
+        }
+        Some(total)
+    };
+    let whole =
+        |root: &Root, path: &str, context: &mut ScanContext| within(root, path, &[], context);
+
+    let caches = vec![
+        whole(home, "Library/Caches", context),
+        outside(options.user_cache.clone(), context),
+        shared.and_then(|shared| whole(shared, "Caches", context)),
+    ];
+    add("app_caches", caches);
+    let data = vec![
+        within(
+            home,
+            "Library/Application Support",
+            &["MobileSync", "DiskeyEngine"],
+            context,
+        ),
+        within(home, "Library/Containers", &["com.apple.mail"], context),
+        whole(home, "Library/Group Containers", context),
+        shared.and_then(|shared| whole(shared, "Application Support", context)),
+    ];
+    add("app_data", data);
+    let developer = vec![
+        whole(home, "Library/Developer", context),
+        shared.and_then(|shared| whole(shared, "Developer", context)),
+    ];
+    add("developer", developer);
+    let backups = vec![whole(
+        home,
+        "Library/Application Support/MobileSync",
+        context,
+    )];
+    add("device_backups", backups);
+    let mail = vec![
+        whole(home, "Library/Mail", context),
+        whole(home, "Library/Messages", context),
+        whole(home, "Library/Containers/com.apple.mail", context),
+    ];
+    add("mail_messages", mail);
+    let logs = vec![
+        whole(home, "Library/Logs", context),
+        shared.and_then(|shared| whole(shared, "Logs", context)),
+        outside(system("private/var/log"), context),
+        outside(system("private/var/db/diagnostics"), context),
+        outside(system("private/var/db/uuidtext"), context),
+    ];
+    add("logs", logs);
+    let temporary = vec![outside(options.user_temp.clone(), context)];
+    add("temporary", temporary);
+    let memory = vec![outside(options.virtual_memory.clone(), context)];
+    add("memory", memory);
+    let updates = vec![
+        shared.and_then(|shared| whole(shared, "Updates", context)),
+        outside(system("System/Volumes/Data/macOS Install Data"), context),
+    ];
+    add("system_updates", updates);
+    let recovery = vec![whole(
+        home,
+        "Library/Application Support/DiskeyEngine",
+        context,
+    )];
+    add("diskey_recovery", recovery);
+    let trash = vec![whole(home, ".Trash", context)];
+    add("trash", trash);
+    groups.sort_by_key(|group| std::cmp::Reverse(group.allocated_bytes));
+    groups
 }
 
 fn optional_root(path: Option<&Path>, context: &mut ScanContext) -> Option<Root> {

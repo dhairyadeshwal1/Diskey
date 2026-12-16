@@ -39,12 +39,20 @@ public struct EngineStorageItem: Codable, Identifiable {
     public let measurement: EngineMeasurement
 }
 
+public struct EngineStorageGroup: Codable, Identifiable {
+    public let id: String
+    public let allocatedBytes: UInt64
+    public let complete: Bool
+}
+
 public struct EngineStorageReport: Codable {
     public let schemaVersion: Int
     public let readOnly: Bool
     public let caches: [EngineCandidate]
     public let storageDetails: [EngineStorageItem]
     public let findings: [EngineStorageItem]
+    /// Absent in reports saved before the breakdown existed.
+    public let breakdown: [EngineStorageGroup]?
     public let issues: [EngineIssue]
     public let omittedIssueCount: UInt64
     public let visitedEntries: UInt64
@@ -142,10 +150,15 @@ public final class EngineClient: @unchecked Sendable {
         try await start(arguments: ["serve", "--home", home.path, "--native-bridge", native.path, "--remember-ownership"] + roots.flatMap { ["--apps", $0.path] }, requiresNative: true)
     }
 
-    public func inspectStorage(sharedLibrary: URL? = nil, virtualMemory: URL? = nil, includeOtherStorage: Bool = false) async throws -> EngineStorageReport {
+    public func inspectStorage(sharedLibrary: URL? = nil, virtualMemory: URL? = nil, systemLocations: Bool = false, includeOtherStorage: Bool = false) async throws -> EngineStorageReport {
         var arguments = ["storage", "--home", home.path]
         if let sharedLibrary { arguments += ["--shared-library", sharedLibrary.path] }
         if let virtualMemory { arguments += ["--virtual-memory", virtualMemory.path] }
+        if systemLocations {
+            arguments += ["--system-root", "/", "--user-temp", NSTemporaryDirectory()]
+            let cache = URL(fileURLWithPath: NSTemporaryDirectory()).deletingLastPathComponent().appendingPathComponent("C")
+            if cache.path.hasPrefix("/var/folders/") || cache.path.hasPrefix("/private/var/folders/") { arguments += ["--user-cache", cache.path] }
+        }
         if includeOtherStorage { arguments.append("--include-other-storage") }
         let request = arguments
         return try await withTaskCancellationHandler {

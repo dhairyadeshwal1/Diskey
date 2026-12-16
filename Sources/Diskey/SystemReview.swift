@@ -17,7 +17,7 @@ final class StorageReviewModel: RetainedScan<Bool, EngineStorageReport> {
                 progress("Measuring · \(update.visitedEntries.formatted()) items checked")
             }
             defer { client.stop() }
-            return try await client.inspectStorage(sharedLibrary: URL(fileURLWithPath: "/Library"), virtualMemory: URL(fileURLWithPath: "/System/Volumes/VM"), includeOtherStorage: includeOtherStorage)
+            return try await client.inspectStorage(sharedLibrary: URL(fileURLWithPath: "/Library"), virtualMemory: URL(fileURLWithPath: "/System/Volumes/VM"), systemLocations: true, includeOtherStorage: includeOtherStorage)
         })
     }
 
@@ -40,12 +40,14 @@ final class StorageReviewModel: RetainedScan<Bool, EngineStorageReport> {
 struct SystemReview: View {
     let openCleanup: () -> Void
     let openTrash: () -> Void
+    let openLeftovers: () -> Void
+    let openLargeItems: () -> Void
     let close: () -> Void
     @ObservedObject var model: StorageReviewModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            PageHeading(title: "System Data", subtitle: "A clearer view of the storage behind your apps.") {
+            PageHeading(title: "System Data", subtitle: "See what fills System Data, and what you can clear.") {
                 Button("Scan Again") { model.refresh(model.includeOtherStorage) }.disabled(model.scanning)
                 Button("Review Cleanup", action: openCleanup)
             }
@@ -59,11 +61,19 @@ struct SystemReview: View {
             if model.cancelled { Notice(text: "Inspection canceled. Previous results, if any, are retained.") }
             if let error = model.error, model.report != nil { Notice(text: error, symbol: "exclamationmark.triangle", tint: .orange) }
             if let report = model.report {
-                Text("Sizes are measured separately, and some folders sit inside others, so don’t add them up.").font(.caption).foregroundStyle(.secondary)
                 if report.budgetExhausted || report.cancelled {
                     Notice(text: "This inspection is incomplete. The results show only the storage that was checked.", symbol: "exclamationmark.triangle", tint: .orange)
                 }
                 List {
+                    if let groups = report.breakdown, !groups.isEmpty {
+                        Section("Where the space goes · \(size(totalBytes(groups.map(\.allocatedBytes)) + purgeable)) found") {
+                            ForEach(groups) { groupRow($0) }
+                            if purgeable > 0 {
+                                breakdownRow(symbol: "clock.arrow.circlepath", title: "Space macOS frees by itself", bytes: purgeable,
+                                             detail: "Time Machine snapshots and other purgeable data. macOS clears it when something needs the room.", action: nil)
+                            }
+                        }
+                    }
                     Section("Caches") {
                         if report.caches.isEmpty { Text("No caches found.") }
                         ForEach(report.caches) { candidate in
@@ -128,6 +138,46 @@ struct SystemReview: View {
             Spacer()
             Text("\(size(item.measurement.allocatedBytes))\(item.measurement.complete ? "" : " · Incomplete")").monospacedDigit().foregroundStyle(.secondary)
             RevealButton(url: URL(fileURLWithPath: item.path))
+        }.padding(.vertical, 4)
+    }
+
+    /// Space macOS reports as reclaimable on demand: local snapshots and purgeable files.
+    private var purgeable: UInt64 {
+        let values = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeAvailableCapacityKey, .volumeAvailableCapacityForImportantUsageKey])
+        guard let important = values?.volumeAvailableCapacityForImportantUsage, let free = values?.volumeAvailableCapacity, important > Int64(free) else { return 0 }
+        return UInt64(important - Int64(free))
+    }
+
+    private func groupRow(_ group: EngineStorageGroup) -> some View {
+        let row: (symbol: String, title: String, detail: String, action: (String, () -> Void)?) = {
+            switch group.id {
+            case "app_caches": return ("sparkles", "App caches", "Files apps saved to work faster and can make again.", ("Review Cleanup", openCleanup))
+            case "app_data": return ("square.stack.3d.up", "App data", "Settings, databases and downloads your apps keep, including data from apps you already removed.", ("Find Leftovers", openLeftovers))
+            case "developer": return ("hammer", "Developer files", "Xcode build data, simulators and device files.", ("Review Cleanup", openCleanup))
+            case "device_backups": return ("iphone", "iPhone and iPad backups", "Backups stored on this Mac.", ("Open Large Items", openLargeItems))
+            case "mail_messages": return ("envelope", "Mail and Messages", "Messages and attachments kept on this Mac. Manage them in Mail and Messages.", nil)
+            case "logs": return ("doc.text", "Logs and diagnostics", "Records macOS and apps write. macOS trims its own.", nil)
+            case "temporary": return ("hourglass", "Temporary files", "Working files apps left open. Restarting your Mac clears most of them.", nil)
+            case "memory": return ("memorychip", "Memory files", "Disk space macOS borrows when memory is full. Restarting shrinks it.", nil)
+            case "system_updates": return ("arrow.down.circle", "macOS updates", "Downloaded updates. Installing the update removes them.", nil)
+            case "diskey_recovery": return ("arrow.uturn.backward.circle", "Diskey recovery", "Items you removed with Diskey and can still put back.", ("Review Cleanup", openCleanup))
+            case "trash": return ("trash", "Trash", "Files waiting to be deleted for good.", ("Open Trash", openTrash))
+            default: return ("internaldrive", "Other", "", nil)
+            }
+        }()
+        return breakdownRow(symbol: row.symbol, title: row.title, bytes: group.allocatedBytes, detail: row.detail, action: row.action)
+    }
+
+    private func breakdownRow(symbol: String, title: String, bytes: UInt64, detail: String, action: (String, () -> Void)?) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).font(.title3).foregroundStyle(.secondary).frame(width: 28)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).fontWeight(.medium)
+                Text(detail).font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Text(size(bytes)).monospacedDigit().foregroundStyle(.secondary)
+            if let action { Button(action.0, action: action.1).controlSize(.small) }
         }.padding(.vertical, 4)
     }
 

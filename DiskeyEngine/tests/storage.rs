@@ -261,3 +261,55 @@ fn storage_cli_emits_progress_and_a_read_only_report_without_native_helpers() {
     assert_eq!(last["storage"]["read_only"], true);
     assert_eq!(last["storage"]["findings"][0]["name"], "test.log");
 }
+
+#[test]
+fn breakdown_groups_do_not_overlap_and_cover_places_outside_home() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let write = |relative: &str, bytes: usize| {
+        let path = base.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, vec![7u8; bytes]).unwrap();
+    };
+    write("home/Library/Caches/app/blob", 40_000);
+    write("cache/clang/module", 20_000);
+    write("home/Library/Application Support/App/data", 80_000);
+    write(
+        "home/Library/Application Support/MobileSync/Backup/a/db",
+        160_000,
+    );
+    write("home/Library/Containers/com.apple.mail/Data/mail", 320_000);
+    write("home/Library/Containers/org.app/Data/file", 16_000);
+    write("system/private/var/log/system.log", 640_000);
+    write("temp/scratch", 8_000);
+    let mut options = StorageOptions::new(base.join("home"));
+    options.user_cache = Some(base.join("cache"));
+    options.user_temp = Some(base.join("temp"));
+    options.system_root = Some(base.join("system"));
+    let report = DiskeyEngine::new()
+        .unwrap()
+        .inspect_storage(&options, Cancellation::default())
+        .unwrap();
+    let size = |id: &str| {
+        report
+            .breakdown
+            .iter()
+            .find(|group| group.id == id)
+            .map_or(0, |group| group.allocated_bytes)
+    };
+    let blocks = |bytes: u64| bytes.div_ceil(4096) * 4096;
+    assert_eq!(size("app_caches"), blocks(40_000) + blocks(20_000));
+    assert_eq!(size("app_data"), blocks(80_000) + blocks(16_000));
+    assert_eq!(size("device_backups"), blocks(160_000));
+    assert_eq!(size("mail_messages"), blocks(320_000));
+    assert_eq!(size("logs"), blocks(640_000));
+    assert_eq!(size("temporary"), blocks(8_000));
+    assert_eq!(size("memory"), 0);
+    assert!(report.breakdown.iter().all(|group| group.complete));
+    assert!(
+        report
+            .breakdown
+            .windows(2)
+            .all(|pair| pair[0].allocated_bytes >= pair[1].allocated_bytes)
+    );
+}

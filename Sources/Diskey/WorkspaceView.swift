@@ -89,7 +89,7 @@ struct WorkspaceView: View {
                     case .cleanup:
                         EngineReview(model: session.cleanup)
                     case .systemData:
-                        SystemReview(openCleanup: { destination = .cleanup }, openTrash: { destination = .trash }, close: { destination = .overview }, model: session.storage)
+                        SystemReview(openCleanup: { destination = .cleanup }, openTrash: { destination = .trash }, openLeftovers: { destination = .leftovers }, openLargeItems: { destination = .largeItems }, close: { destination = .overview }, model: session.storage)
                     case .explorer:
                         ScanView(model: session.explorer)
                     case .duplicates:

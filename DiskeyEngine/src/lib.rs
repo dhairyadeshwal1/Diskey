@@ -26,7 +26,7 @@ pub use native::{
     NativeBridge, NativeClaim, NativePathObservation, NativeProvider, NativeRequest,
     NativeSnapshot, TrashProvider,
 };
-pub use storage::{StorageItem, StorageOptions, StorageReport};
+pub use storage::{StorageGroup, StorageItem, StorageOptions, StorageReport};
 
 mod uninstall;
 pub use uninstall::{
