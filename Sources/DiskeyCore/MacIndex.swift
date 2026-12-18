@@ -45,14 +45,13 @@ public struct MacIndex: Sendable {
     private let root: URL
     private let home: URL
     public private(set) var limits: [String] = []
-    public private(set) var cleanup = SystemReport()
     public var count: Int { entries.count }
 
     public init() {
         self.init(root: URL(fileURLWithPath: "/"), home: FileManager.default.homeDirectoryForCurrentUser)
     }
 
-    init(root: URL, home: URL) {
+    public init(root: URL, home: URL) {
         self.root = root
         self.home = home
     }
@@ -61,10 +60,7 @@ public struct MacIndex: Sendable {
         entries.removeAll()
         limits.removeAll()
         appNames.removeAll()
-        cleanup = SystemReport()
         try Task.checkCancellation()
-        let policy = SystemScan(home: home, sharedLibrary: URL(fileURLWithPath: "/Library"))
-        let rules = policy.cleanupPaths
         var devices = Set<dev_t>()
         var info = stat()
         guard lstat(root.path, &info) == 0 else { throw POSIXError(.EACCES) }
@@ -118,18 +114,10 @@ public struct MacIndex: Sendable {
                 entries[id].bytes = overflow ? Int64.max : total
                 if overflow || entries[index].incomplete { entries[id].incomplete = true }
             }
-            if let rule = rules[path], !entries[id].incomplete, entries[id].bytes > 0 {
-                let item = ScanItem(url: URL(fileURLWithPath: path), kind: .folder, bytes: entries[id].bytes,
-                                    isIncomplete: false, issue: nil, children: [])
-                if let candidate = policy.candidate(item, rule: rule, device: status.st_dev, inode: status.st_ino) {
-                    cleanup.candidates.append(candidate)
-                }
-            }
             return id
         }
 
         _ = try visit(root.path, name: root.lastPathComponent, parent: -1)
-        cleanup.candidates.sort { $0.item.bytes > $1.item.bytes }
         progress(count, root.path)
     }
 
@@ -178,6 +166,35 @@ public struct MacIndex: Sendable {
         return parts.count > 1 || !standardFolders.contains(String(first))
     }
 
+    public static func review(_ url: URL) throws -> (index: MacIndex, match: DiskMatch) {
+        try review(url, home: FileManager.default.homeDirectoryForCurrentUser)
+    }
+
+    static func review(_ url: URL, home: URL) throws -> (index: MacIndex, match: DiskMatch) {
+        let target = url
+        guard !target.pathComponents.contains(".."), !target.pathComponents.contains("."), target.path != "/" else { throw ReviewError() }
+        var index = MacIndex(root: URL(fileURLWithPath: "/"), home: home)
+        var path = URL(fileURLWithPath: "/")
+        let components = ["/"] + target.pathComponents.dropFirst()
+        for (position, component) in components.enumerated() {
+            try Task.checkCancellation()
+            if position > 0 { path.appendPathComponent(component) }
+            var status = stat()
+            guard lstat(path.path, &status) == 0, status.st_mode & S_IFMT != S_IFLNK else { throw ReviewError() }
+            index.entries.append(DiskEntry(name: component, parent: position - 1, device: status.st_dev,
+                inode: status.st_ino, changed: status.st_ctimespec, folder: status.st_mode & S_IFMT == S_IFDIR,
+                regular: status.st_mode & S_IFMT == S_IFREG, bytes: status.st_size))
+        }
+        let id = index.entries.count - 1
+        guard index.eligible(index.entries[id], url: target) else { throw ReviewError() }
+        let measured = try FolderScanner().scan(target, retainingLevels: 0, sameVolumeOnly: true)
+        guard !measured.isIncomplete else { throw ReviewError() }
+        index.entries[id].bytes = measured.bytes
+        let match = DiskMatch(id: id, url: target, bytes: measured.bytes, incomplete: false, canTrash: true)
+        try index.move(match) { _ in }
+        return (index, match)
+    }
+
     public func trash(_ match: DiskMatch) throws {
         try move(match) { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
     }
@@ -205,5 +222,56 @@ public struct MacIndex: Sendable {
 
     private struct ReviewError: LocalizedError {
         var errorDescription: String? { "The item changed, moved, or is protected. Scan again before reviewing it." }
+    }
+}
+
+extension MacIndex {
+    public static let snapshotLimit = 4_000_000
+    public var scope: URL { root }
+
+    public func snapshot() throws -> Data {
+        guard entries.count <= Self.snapshotLimit else { throw SnapshotError.tooLarge }
+        var writer = ByteWriter()
+        writer.text(root.path)
+        writer.text(home.path)
+        writer.number(UInt64(limits.count))
+        for limit in limits { writer.text(limit) }
+        writer.number(UInt64(entries.count))
+        for entry in entries {
+            writer.text(entry.name)
+            writer.number(UInt64(entry.parent + 1))
+            writer.byte((entry.folder ? 1 : 0) | (entry.regular ? 2 : 0) | (entry.incomplete ? 4 : 0))
+            writer.number(UInt64(max(0, entry.bytes)))
+        }
+        writer.number(UInt64(appNames.count))
+        for (id, name) in appNames {
+            writer.number(UInt64(id))
+            writer.text(name)
+        }
+        return Data(writer.bytes)
+    }
+
+    // File identities are not saved, so a restored index can list matches but `move` always rejects them.
+    public init(snapshot: Data) throws {
+        var reader = ByteReader(snapshot)
+        self.init(root: URL(fileURLWithPath: try reader.text()), home: URL(fileURLWithPath: try reader.text()))
+        for _ in 0..<(try reader.count()) { limits.append(try reader.text()) }
+        let total = try reader.count()
+        entries.reserveCapacity(total)
+        for id in 0..<total {
+            let name = try reader.text()
+            let parent = Int(clamping: try reader.number()) - 1
+            guard parent < id else { throw SnapshotError.damaged }
+            let flags = try reader.byte()
+            entries.append(DiskEntry(name: name, parent: parent, device: 0, inode: 0, changed: timespec(),
+                                     folder: flags & 1 != 0, regular: flags & 2 != 0,
+                                     bytes: Int64(clamping: try reader.number()), incomplete: flags & 4 != 0))
+        }
+        for _ in 0..<(try reader.count()) {
+            let id = Int(clamping: try reader.number())
+            guard entries.indices.contains(id) else { throw SnapshotError.damaged }
+            appNames[id] = try reader.text()
+        }
+        guard reader.remaining == 0 else { throw SnapshotError.damaged }
     }
 }

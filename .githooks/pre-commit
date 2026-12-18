@@ -1,0 +1,7 @@
+#!/bin/sh
+# Refuses a commit that CI's formatting check would reject.
+git diff --cached --name-only --diff-filter=ACMR | grep -q '\.rs$' || exit 0
+if ! cargo fmt --all -- --check >/dev/null 2>&1; then
+    echo "Rust code is not formatted. Run 'cargo fmt --all', stage the result, and commit again." >&2
+    exit 1
+fi

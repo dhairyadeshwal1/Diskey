@@ -19,6 +19,26 @@
             "target": "Diskey",
             "configuration": "release",
             "preLaunchTask": "swift: Build Release Diskey"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:Diskey}",
+            "name": "Debug DiskeyNativeBridge",
+            "target": "DiskeyNativeBridge",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug DiskeyNativeBridge"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:Diskey}",
+            "name": "Release DiskeyNativeBridge",
+            "target": "DiskeyNativeBridge",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release DiskeyNativeBridge"
         }
     ]
 }

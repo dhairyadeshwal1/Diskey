@@ -3,7 +3,7 @@ import XCTest
 @testable import DiskeyCore
 
 final class MacIndexTests: XCTestCase {
-    func testCleanupTotalsAcrossProfilesAndPackageCaches() throws {
+    func testCacheSearchResultsRemainProtectedAndCleanupCommandsStaySeparate() throws {
         let files = FileManager.default
         let home = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? files.removeItem(at: home) }
@@ -19,13 +19,12 @@ final class MacIndexTests: XCTestCase {
             try files.createDirectory(at: folder, withIntermediateDirectories: true)
             try Data(repeating: 1, count: i + 1).write(to: folder.appendingPathComponent("sample"))
         }
-        let fast = try SystemScan(home: home, sharedLibrary: home).discover(onlyCleanup: true) { _, _ in }
         var disk = MacIndex(root: home, home: home)
         try disk.scan { _, _ in }
-        for report in [fast, disk.cleanup] {
-            XCTAssertEqual(report.cleanupBytes, 10)
-            XCTAssertEqual(report.candidates.map { $0.item.bytes }, [4, 3, 2, 1])
-        }
+        let caches = try disk.matches(.search("Cache_Data"), limit: 100).items
+        XCTAssertEqual(caches.map(\.bytes).sorted(), [1, 2, 6])
+        XCTAssertTrue(caches.allSatisfy { !$0.canTrash })
+        XCTAssertTrue(try disk.matches(.cleanup, limit: 100).items.isEmpty)
         XCTAssertEqual(try disk.matches(.overview, limit: 1).items.first?.url.lastPathComponent, "Library")
         XCTAssertEqual(MacCommand("delete all"), .cleanup)
     }
@@ -76,7 +75,6 @@ final class MacIndexTests: XCTestCase {
         try files.createSymbolicLink(at: docs.appendingPathComponent("loop"), withDestinationURL: root)
         var scan = MacIndex(root: root, home: home)
         try scan.scan { _, _ in }
-        XCTAssertEqual(scan.cleanup.candidates.map { $0.item.bytes }, [3])
         XCTAssertEqual(try scan.matches(.overview, limit: 100).items.map(\.bytes), [9, 3])
         XCTAssertEqual(MacCommand(" CLEAN  up my Mac "), .cleanup)
         let command = MacCommand("delete YouTube")

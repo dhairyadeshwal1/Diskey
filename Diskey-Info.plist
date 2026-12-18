@@ -24,6 +24,10 @@
     <string>Diskey reads files in the folder you choose to calculate sizes.</string>
     <key>NSDesktopFolderUsageDescription</key>
     <string>Diskey reads files in the folder you choose to calculate sizes.</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>
