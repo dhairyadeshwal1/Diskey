@@ -207,7 +207,14 @@ fn duplicates_command_streams_progress_and_a_report() {
     fs::create_dir(temp.path().join("skip")).unwrap();
     fs::write(temp.path().join("skip/three"), vec![9; 4096]).unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_diskey-engine"))
-        .args(["duplicates", "--min-bytes", "1024", "--exclude", "skip", "--root"])
+        .args([
+            "duplicates",
+            "--min-bytes",
+            "1024",
+            "--exclude",
+            "skip",
+            "--root",
+        ])
         .arg(temp.path())
         .output()
         .unwrap();
