@@ -124,7 +124,11 @@ fn dangling_framework_alias_inside_the_bundle_does_not_make_inventory_incomplete
     symlink("B", framework.join("Versions/Current")).unwrap();
     symlink("Versions/Current/Resources", framework.join("Resources")).unwrap();
     // Shipped by some apps: the alias names a folder the version no longer contains.
-    symlink("Versions/Current/XPCServices", framework.join("XPCServices")).unwrap();
+    symlink(
+        "Versions/Current/XPCServices",
+        framework.join("XPCServices"),
+    )
+    .unwrap();
     let report = fixture.scan();
     assert!(report.inventory.readable, "{:?}", report.issues);
     assert_eq!(report.inventory.skipped_bundle_aliases, 3);
