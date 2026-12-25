@@ -1,9 +1,22 @@
 use diskey_engine::*;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-fn fixture(script: &str) -> (tempfile::TempDir, NativeBridge, NativeRequest) {
+// Linux refuses to run a script while any process holds it open for writing, and a helper
+// launched by another test briefly inherits this test's open script. Run one test at a time.
+static HELPER_SCRIPTS: Mutex<()> = Mutex::new(());
+
+struct Fixture {
+    _directory: tempfile::TempDir,
+    _exclusive: MutexGuard<'static, ()>,
+}
+
+fn fixture(script: &str) -> (Fixture, NativeBridge, NativeRequest) {
+    let exclusive = HELPER_SCRIPTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("native-helper");
     fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
@@ -15,7 +28,11 @@ fn fixture(script: &str) -> (tempfile::TempDir, NativeBridge, NativeRequest) {
         known_paths: vec![],
         activity_only: false,
     };
-    (temp, NativeBridge::new(path), request)
+    let fixture = Fixture {
+        _directory: temp,
+        _exclusive: exclusive,
+    };
+    (fixture, NativeBridge::new(path), request)
 }
 
 #[test]
